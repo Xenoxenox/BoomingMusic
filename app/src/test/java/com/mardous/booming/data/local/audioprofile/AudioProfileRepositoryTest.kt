@@ -745,6 +745,53 @@ class AudioProfileRepositoryTest {
         assertEquals(4_500, longReady.profile.rmsBuckets.size)
     }
 
+    @Test
+    fun `tuned 10s smoothing and contrast cap avoid fragmenting long-form 2000ms-bucket triggers`() {
+        val durationMs = 3L * 3_600_000L // 3h -> 2000ms buckets
+        val bucketMs = AcousticFeatureExtractor.bucketDurationFor(durationMs)
+        assertEquals(2_000L, bucketMs)
+        val bucketCount = (durationMs / bucketMs).toInt()
+
+        val rawRms = FloatArray(bucketCount) { 0.08f }
+        val rawBinaural = FloatArray(bucketCount) { 0.02f }
+        val rawHf = FloatArray(bucketCount) { 0.015f }
+
+        // Mild baseline variation (ambient breathing/whispering) across track
+        for (i in 0 until bucketCount step 7) {
+            rawRms[i] = 0.14f
+            rawBinaural[i] = 0.05f
+            rawHf[i] = 0.03f
+        }
+
+        // Sustained 3-minute binaural trigger (buckets 1800..1890 = 60m..63m) with brief 4s (2-bucket) dips
+        for (b in 1800 until 1890) {
+            if (b in 1830..1831 || b in 1860..1861) {
+                rawRms[b] = 0.06f
+                rawBinaural[b] = 0.01f
+                rawHf[b] = 0.01f
+            } else {
+                rawRms[b] = 0.35f
+                rawBinaural[b] = 0.25f
+                rawHf[b] = 0.18f
+            }
+        }
+
+        val extracted = AcousticFeatureExtractor.extractProfileAndHighlights(
+            durationMs = durationMs,
+            bucketDurationMs = bucketMs,
+            rawRms = rawRms,
+            rawBinaural = rawBinaural,
+            rawHf = rawHf,
+            hasStereoChannels = true,
+            detectionMode = HighlightDetectionMode.AsmrBinaural,
+            isRefined = true
+        )
+
+        assertEquals(1, extracted.highlights.size)
+        val seg = extracted.highlights.single()
+        assertTrue("Expected unified 3-minute highlight, got $seg", seg.durationMs >= 160_000L)
+    }
+
     private class SyntheticAudioFrameSource(
         private val durationMs: Long,
         private val sampleRate: Int,

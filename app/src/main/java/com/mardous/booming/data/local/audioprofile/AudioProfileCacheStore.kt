@@ -202,7 +202,7 @@ class AudioProfileCacheStore(
     }
 
     companion object {
-        const val ALGO_VERSION = 1
+        const val ALGO_VERSION = 2
         const val DEFAULT_MAX_CACHE_BYTES = 50L * 1024L * 1024L
 
         private const val MAGIC_HEADER = 0x424D4150 // "BMAP"

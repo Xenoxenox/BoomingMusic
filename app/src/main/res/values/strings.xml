@@ -820,6 +820,7 @@
     <string name="highlight_detection_mode_general_loudness">General Loudness</string>
     <string name="clear_audio_profile_cache_title">Clear energy profile cache</string>
     <string name="clear_audio_profile_cache_summary">Remove cached energy profiles and highlight segments.</string>
+    <string name="audio_profile_cache_cleared">Energy profile cache cleared.</string>
     <string name="highlight_segment_label">Highlight #%d</string>
     <string name="previous_highlight_segment">Previous highlight segment</string>
     <string name="next_highlight_segment">Next highlight segment</string>

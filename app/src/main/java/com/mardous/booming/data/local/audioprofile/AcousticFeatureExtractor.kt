@@ -177,10 +177,11 @@ object AcousticFeatureExtractor {
     private const val MIN_HF_CEIL = 0.02f
     private const val STEREO_ACTIVITY_FLOOR = 0.01f
 
-    private const val SMOOTHING_WINDOW_MS = 7_000L
+    private const val SMOOTHING_WINDOW_MS = 10_000L
     private const val THRESHOLD_K = 1.5f
     private const val MIN_FLAT_CONTRAST = 0.10f
     private const val MIN_PROMINENCE = 0.12f
+    private const val CONTRAST_CAP_RATIO = 0.50f
     private const val MICRO_SPIKE_MAX_MS = 5_000L
     private const val MERGE_GAP_MAX_MS = 25_000L
     private const val MIN_HIGHLIGHT_DURATION_MS = 30_000L
@@ -273,7 +274,7 @@ object AcousticFeatureExtractor {
         val spread = if (mad > 1e-4f) mad else iqr
 
         val adaptiveOffset = max(THRESHOLD_K * spread, MIN_PROMINENCE)
-        val cappedOffset = min(adaptiveOffset, max(MIN_PROMINENCE, 0.45f * contrast))
+        val cappedOffset = min(adaptiveOffset, max(MIN_PROMINENCE, CONTRAST_CAP_RATIO * contrast))
         val threshold = median + cappedOffset
 
         // Collect contiguous runs above threshold, dropping micro-spikes < 5s before merging.

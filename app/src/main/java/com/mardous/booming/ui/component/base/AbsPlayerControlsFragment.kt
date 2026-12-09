@@ -55,9 +55,12 @@ import com.mardous.booming.util.ANIMATE_PLAYER_CONTROL
 import com.mardous.booming.util.DISPLAY_ALBUM_TITLE
 import com.mardous.booming.util.DISPLAY_EXTRA_INFO
 import com.mardous.booming.util.ENABLE_SCROLLING_TEXT
+import com.mardous.booming.util.HIGHLIGHT_DETECTION_MODE
+import com.mardous.booming.util.LONG_AUDIO_THRESHOLD_MINUTES
 import com.mardous.booming.util.NOW_PLAYING_EXTRA_INFO
 import com.mardous.booming.util.PREFER_ALBUM_ARTIST_NAME
 import com.mardous.booming.util.Preferences
+import com.mardous.booming.util.SEEK_BAR_STYLE
 import com.mardous.booming.util.SQUIGGLY_SEEK_BAR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -129,7 +132,23 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
             playerViewModel.colorSchemeFlow.collect { scheme ->
                 lastPlaybackControlsColor = scheme.onSurfaceColor
                 lastDisabledPlaybackControlsColor = scheme.onSurfaceVariantColor
+                musicSlider?.setColorScheme(scheme)
             }
+        }
+        viewLifecycleOwner.launchAndRepeatWithViewLifecycle {
+            playerViewModel.seekBarStyleFlow.collect { style ->
+                musicSlider?.setSeekBarStyle(style)
+                musicSlider?.animateSquigglyProgress = playerViewModel.isPlaying
+            }
+        }
+        viewLifecycleOwner.launchAndRepeatWithViewLifecycle {
+            combine(
+                playerViewModel.audioProfileStateFlow,
+                playerViewModel.longAudioThresholdMsFlow
+            ) { state, thresholdMs -> state to thresholdMs }
+                .collectLatest { (state, thresholdMs) ->
+                    musicSlider?.setAudioProfileState(state, thresholdMs)
+                }
         }
         viewLifecycleOwner.launchAndRepeatWithViewLifecycle {
             combine(playerViewModel.currentSongFlow, playerViewModel.nextSongFlow)
@@ -237,30 +256,58 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
     }
 
     private fun setUpProgressSlider() {
-        musicSlider?.setUseSquiggly(Preferences.squigglySeekBar)
-        musicSlider?.setListener(object : MusicSlider.Listener {
+        musicSlider?.setSeekBarStyle(Preferences.seekBarStyle)
+        musicSlider?.setColorScheme(playerViewModel.colorScheme)
+        musicSlider?.setAudioProfileState(
+            playerViewModel.audioProfileStateFlow.value,
+            Preferences.longAudioThresholdMs
+        )
+        musicSlider?.animateSquigglyProgress = playerViewModel.isPlaying
+        musicSlider?.setListener(object : MusicSlider.ExtendedListener {
             override fun onProgressChanged(slider: MusicSlider, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    onUpdateSlider(progress.toLong(), playerViewModel.duration)
-                }
+                // Handled with Long precision in onPreviewMillis and onHighlightJump
+            }
+
+            override fun onPreviewMillis(slider: MusicSlider, positionMs: Long, durationMs: Long) {
+                updateTimestamps(positionMs, resolveTotalDurationMs(durationMs))
             }
 
             override fun onStartTrackingTouch(slider: MusicSlider) {}
 
-            override fun onStopTrackingTouch(slider: MusicSlider) {
-                playerViewModel.seekTo(slider.value.toLong())
+            override fun onStopTrackingTouch(slider: MusicSlider) {}
+
+            override fun onSeekToMillis(slider: MusicSlider, positionMs: Long) {
+                playerViewModel.seekTo(positionMs)
+            }
+
+            override fun onHighlightJump(slider: MusicSlider, positionMs: Long) {
+                updateTimestamps(positionMs, resolveTotalDurationMs(0L))
+                playerViewModel.seekTo(positionMs)
             }
         })
     }
 
+    private fun resolveTotalDurationMs(sliderDurationMs: Long): Long {
+        return when {
+            sliderDurationMs > 0L -> sliderDurationMs
+            playerViewModel.duration > 0L -> playerViewModel.duration
+            else -> playerViewModel.currentSong.duration.coerceAtLeast(0L)
+        }
+    }
+
     private fun onUpdateSlider(progress: Long, total: Long) {
-        musicSlider?.valueTo = total.toInt()
-        musicSlider?.value = progress.toInt()
-        songCurrentProgress?.text = progress.asReadableDuration()
+        musicSlider?.setProgressMillis(progress, total)
+        updateTimestamps(progress, total)
+    }
+
+    private fun updateTimestamps(progress: Long, total: Long) {
+        val safeTotal = total.coerceAtLeast(0L)
+        val safeProgress = if (safeTotal > 0L) progress.coerceIn(0L, safeTotal) else progress.coerceAtLeast(0L)
+        songCurrentProgress?.text = safeProgress.asReadableDuration()
         songTotalTime?.text = if (Preferences.preferRemainingTime) {
-            (total - progress).coerceAtLeast(0L).asReadableDuration()
+            (safeTotal - safeProgress).coerceAtLeast(0L).asReadableDuration()
         } else {
-            total.asReadableDuration()
+            safeTotal.asReadableDuration()
         }
     }
 
@@ -348,9 +395,26 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
                 isControlAnimationEnabled = sharedPreferences.getBoolean(key, true)
                 onControlAnimationStateChanged(isControlAnimationEnabled)
             }
+            SEEK_BAR_STYLE,
             SQUIGGLY_SEEK_BAR -> {
-                musicSlider?.setUseSquiggly(sharedPreferences.getBoolean(key, false))
+                playerViewModel.refreshAudioProfilePreferences()
+                musicSlider?.setSeekBarStyle(Preferences.seekBarStyle)
+                musicSlider?.setColorScheme(playerViewModel.colorScheme)
+                musicSlider?.setAudioProfileState(
+                    playerViewModel.audioProfileStateFlow.value,
+                    Preferences.longAudioThresholdMs
+                )
                 musicSlider?.animateSquigglyProgress = playerViewModel.isPlaying
+            }
+            LONG_AUDIO_THRESHOLD_MINUTES -> {
+                playerViewModel.refreshAudioProfilePreferences()
+                musicSlider?.setAudioProfileState(
+                    playerViewModel.audioProfileStateFlow.value,
+                    Preferences.longAudioThresholdMs
+                )
+            }
+            HIGHLIGHT_DETECTION_MODE -> {
+                playerViewModel.refreshAudioProfilePreferences()
             }
             ENABLE_SCROLLING_TEXT -> {
                 val marquee = sharedPreferences.getBoolean(key, false)
