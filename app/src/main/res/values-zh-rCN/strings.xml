@@ -596,6 +596,10 @@
     <string name="clear_audio_profile_cache_title">清除声能轮廓缓存</string>
     <string name="clear_audio_profile_cache_summary">移除已缓存的声能轮廓与高能区段数据。</string>
     <string name="highlight_segment_label">高能 #%d</string>
+    <string name="previous_highlight_segment">上一个高能区段</string>
+    <string name="next_highlight_segment">下一个高能区段</string>
+    <string name="open_zoom_strip">打开局部放大时间轴</string>
+    <string name="close_zoom_strip">关闭局部放大时间轴</string>
     <string name="scrolling_text_title">滚动显示歌名</string>
     <string name="scrolling_text_summary">在歌曲名称过长时滚动显示。可能稍微更耗电。</string>
     <string name="extra_controls_title">额外控制按钮</string>
