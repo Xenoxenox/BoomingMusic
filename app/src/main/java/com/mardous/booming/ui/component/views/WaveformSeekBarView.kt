@@ -131,15 +131,18 @@ class WaveformSeekBarView @JvmOverloads constructor(
         }
     }
 
-    fun setProgressMillis(positionMs: Long, durationMs: Long) {
+    fun setProgressMillis(positionMs: Long, durationMs: Long, forceUpdateDuringScrub: Boolean = false) {
         val safeDuration = durationMs.coerceAtLeast(0L)
         val safePosition = if (safeDuration > 0L) positionMs.coerceIn(0L, safeDuration) else 0L
-        if (this.durationMs == safeDuration && this.positionMs == safePosition) {
+        if (this.durationMs == safeDuration && this.positionMs == safePosition && !forceUpdateDuringScrub) {
             return
         }
         this.durationMs = safeDuration
         this.positionMs = safePosition
-        if (!isScrubbing) {
+        if (!isScrubbing || forceUpdateDuringScrub) {
+            if (forceUpdateDuringScrub) {
+                scrubPositionMs = safePosition
+            }
             rebuildTimeline()
             invalidate()
         }

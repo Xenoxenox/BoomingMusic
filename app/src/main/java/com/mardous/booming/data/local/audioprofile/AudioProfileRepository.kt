@@ -27,7 +27,9 @@ class AudioProfileRepository(
                 return@withContext
             }
 
+            val previousThreadPriority = Thread.currentThread().priority
             try {
+                Thread.currentThread().priority = Thread.MIN_PRIORITY
                 val cached = cacheStore.read(request)
                 if (cached != null && cached.profile.isRefined) {
                     send(
@@ -42,11 +44,17 @@ class AudioProfileRepository(
                 }
 
                 var effectiveDurationMs = request.durationMs
+                var effectiveRequest = request
                 var isSeekableFast = cached?.isSeekableFast ?: false
                 var coarseEmitted = false
 
                 if (cached != null) {
                     effectiveDurationMs = cached.profile.durationMs
+                    effectiveRequest = if (effectiveDurationMs > 0L && effectiveRequest.durationMs != effectiveDurationMs) {
+                        effectiveRequest.copy(durationMs = effectiveDurationMs)
+                    } else {
+                        effectiveRequest
+                    }
                     coarseEmitted = true
                     send(
                         AudioProfileState.Ready(
@@ -59,16 +67,26 @@ class AudioProfileRepository(
                 } else {
                     send(AudioProfileState.Loading(request.songId))
 
-                    if (request.durationMs >= COARSE_STAGE_THRESHOLD_MS) {
-                        val coarseBucketMs = AcousticFeatureExtractor.bucketDurationFor(request.durationMs)
-                        val coarseAccumulator = BucketAccumulator(request.durationMs, coarseBucketMs)
+                    if (effectiveDurationMs <= 0L) {
+                        effectiveDurationMs = frameSource.probeDurationMs(effectiveRequest)
+                        if (effectiveDurationMs <= 0L) {
+                            send(AudioProfileState.Unavailable(request.songId))
+                            return@withContext
+                        }
+                        effectiveRequest = effectiveRequest.copy(durationMs = effectiveDurationMs)
+                    }
+
+                    if (effectiveDurationMs >= COARSE_STAGE_THRESHOLD_MS) {
+                        val coarseBucketMs = AcousticFeatureExtractor.bucketDurationFor(effectiveDurationMs)
+                        val coarseAccumulator = BucketAccumulator(effectiveDurationMs, coarseBucketMs)
                         val coarseResult = frameSource.decodeCoarse(
-                            request = request,
+                            request = effectiveRequest,
                             anchorCount = DEFAULT_COARSE_ANCHORS,
                             onChunk = coarseAccumulator::consumeChunk
                         )
                         if (coarseResult.durationMs > 0L) {
                             effectiveDurationMs = coarseResult.durationMs
+                            effectiveRequest = effectiveRequest.copy(durationMs = effectiveDurationMs)
                         }
                         if (effectiveDurationMs <= 0L) {
                             send(AudioProfileState.Unavailable(request.songId))
@@ -82,7 +100,7 @@ class AudioProfileRepository(
                                 interpolateUnobserved = true
                             )
                             cacheStore.write(
-                                request = request,
+                                request = effectiveRequest,
                                 profile = extracted.profile,
                                 highlights = extracted.highlights,
                                 isSeekableFast = isSeekableFast
@@ -100,13 +118,20 @@ class AudioProfileRepository(
                     }
                 }
 
-                val stage2DurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else 1_000L
+                val stage2DurationMs = effectiveDurationMs
+                if (stage2DurationMs <= 0L) {
+                    if (!coarseEmitted) {
+                        send(AudioProfileState.Unavailable(request.songId))
+                    }
+                    return@withContext
+                }
                 val bucketDurationMs = AcousticFeatureExtractor.bucketDurationFor(stage2DurationMs)
                 val refinedAccumulator = BucketAccumulator(stage2DurationMs, bucketDurationMs)
+                val usedStridedStage2 = isSeekableFast && stage2DurationMs > AcousticFeatureExtractor.TWO_HOURS_MS
                 var lastProgressUpdate = 0f
 
                 val refinedResult = frameSource.decodeRefined(
-                    request = request,
+                    request = effectiveRequest,
                     isSeekableFast = isSeekableFast,
                     bucketDurationMs = bucketDurationMs,
                     onChunk = refinedAccumulator::consumeChunk,
@@ -141,7 +166,7 @@ class AudioProfileRepository(
                     effectiveDurationMs
                 }
 
-                if (finalDurationMs <= 0L || refinedAccumulator.totalSamples == 0L) {
+                if (!refinedResult.completed || finalDurationMs <= 0L || refinedAccumulator.totalSamples == 0L) {
                     if (!coarseEmitted) {
                         send(AudioProfileState.Unavailable(request.songId))
                     }
@@ -151,10 +176,10 @@ class AudioProfileRepository(
                 val finalExtracted = refinedAccumulator.buildResult(
                     detectionMode = request.detectionMode,
                     isRefined = true,
-                    interpolateUnobserved = false
+                    interpolateUnobserved = usedStridedStage2
                 )
                 cacheStore.write(
-                    request = request,
+                    request = effectiveRequest,
                     profile = finalExtracted.profile,
                     highlights = finalExtracted.highlights,
                     isSeekableFast = isSeekableFast
@@ -171,6 +196,8 @@ class AudioProfileRepository(
                 throw e
             } catch (_: Exception) {
                 send(AudioProfileState.Unavailable(request.songId))
+            } finally {
+                Thread.currentThread().priority = previousThreadPriority
             }
         }
     }

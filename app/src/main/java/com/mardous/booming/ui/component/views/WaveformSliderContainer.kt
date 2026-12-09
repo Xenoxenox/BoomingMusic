@@ -363,21 +363,21 @@ class WaveformSliderContainer @JvmOverloads constructor(
 
             override fun onZoomScrubPreview(positionMs: Long, durationMs: Long) {
                 this@WaveformSliderContainer.positionMs = positionMs
-                waveformSeekBar.setProgressMillis(positionMs, effectiveDurationMs())
+                waveformSeekBar.setProgressMillis(positionMs, effectiveDurationMs(), forceUpdateDuringScrub = true)
                 updateNavControls()
                 listener?.onScrubPreview(positionMs, durationMs)
             }
 
             override fun onZoomScrubEnd(positionMs: Long) {
                 this@WaveformSliderContainer.positionMs = positionMs
-                waveformSeekBar.setProgressMillis(positionMs, effectiveDurationMs())
+                waveformSeekBar.setProgressMillis(positionMs, effectiveDurationMs(), forceUpdateDuringScrub = true)
                 updateNavControls()
                 listener?.onScrubEnd(positionMs)
             }
 
             override fun onZoomScrubCancel(restorePositionMs: Long) {
                 this@WaveformSliderContainer.positionMs = restorePositionMs
-                waveformSeekBar.setProgressMillis(restorePositionMs, effectiveDurationMs())
+                waveformSeekBar.setProgressMillis(restorePositionMs, effectiveDurationMs(), forceUpdateDuringScrub = true)
                 updateNavControls()
                 listener?.onScrubCancel(restorePositionMs)
             }

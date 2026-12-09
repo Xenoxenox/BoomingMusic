@@ -201,15 +201,7 @@ class PlayerViewModel(
         HighlightDetectionMode.fromPreferenceValue(preferences.getString(HIGHLIGHT_DETECTION_MODE, null))
 
     private fun readLongAudioThresholdMs(): Long {
-        val minutes = runCatching {
-            preferences.getString(LONG_AUDIO_THRESHOLD_MINUTES, null)?.toIntOrNull()
-        }.getOrNull() ?: runCatching {
-            preferences.getInt(
-                LONG_AUDIO_THRESHOLD_MINUTES,
-                HighlightTimelineController.DEFAULT_LONG_AUDIO_THRESHOLD_MINUTES
-            )
-        }.getOrDefault(HighlightTimelineController.DEFAULT_LONG_AUDIO_THRESHOLD_MINUTES)
-        return minutes.coerceAtLeast(1) * 60_000L
+        return Preferences.resolveLongAudioThresholdMinutes(preferences).coerceAtLeast(1) * 60_000L
     }
 
     override fun onCleared() {

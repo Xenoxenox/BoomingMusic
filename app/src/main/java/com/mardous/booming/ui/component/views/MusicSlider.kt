@@ -181,6 +181,10 @@ class MusicSlider @JvmOverloads constructor(
         waveformContainer?.setProgressMillis(safePosition, safeDuration)
     }
 
+    fun dismissPopups() {
+        waveformContainer?.dismissPopups()
+    }
+
     private fun detachInternalView(): ProgressViewState {
         val state = ProgressViewState.from(this)
         isTrackingTouch = false

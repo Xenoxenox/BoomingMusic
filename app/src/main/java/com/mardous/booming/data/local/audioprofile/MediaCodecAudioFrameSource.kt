@@ -24,6 +24,31 @@ class MediaCodecAudioFrameSource(
     private val context: Context
 ) : AudioFrameSource {
 
+    override suspend fun probeDurationMs(request: AudioAnalysisRequest): Long {
+        if (request.durationMs > 0L) return request.durationMs
+        var pfd: ParcelFileDescriptor? = null
+        var extractor: MediaExtractor? = null
+        return try {
+            pfd = openFileDescriptor(request) ?: return 0L
+            extractor = MediaExtractor().apply {
+                setDataSource(pfd.fileDescriptor)
+            }
+            val trackIndex = selectFirstAudioTrack(extractor)
+            if (trackIndex < 0) return 0L
+            val inputFormat = extractor.getTrackFormat(trackIndex)
+            if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                (inputFormat.getLong(MediaFormat.KEY_DURATION) / 1_000L).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+        } catch (_: Exception) {
+            0L
+        } finally {
+            closeQuietly { extractor?.release() }
+            closeQuietly { pfd?.close() }
+        }
+    }
+
     override suspend fun decodeCoarse(
         request: AudioAnalysisRequest,
         anchorCount: Int,
@@ -110,8 +135,7 @@ class MediaCodecAudioFrameSource(
             CoarseDecodeResult(
                 durationMs = session.durationMs,
                 seekable = true,
-                isSeekableFast = avgSeekMs < FAST_SEEK_AVG_MS,
-                averageSeekMs = avgSeekMs
+                isSeekableFast = avgSeekMs < FAST_SEEK_AVG_MS
             )
         } ?: CoarseDecodeResult(durationMs = request.durationMs, seekable = false)
     }

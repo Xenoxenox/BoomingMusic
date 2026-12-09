@@ -359,6 +359,7 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
      * Called to notify that the player has been collapsed.
      */
     internal open fun onHide() {
+        musicSlider?.dismissPopups()
         playerAnimator?.prepare()
         setMarquee(songTitleView, songArtistView, songInfoView, marquee = false)
         isShown = false
@@ -396,26 +397,9 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
                 onControlAnimationStateChanged(isControlAnimationEnabled)
             }
             SEEK_BAR_STYLE,
-            SQUIGGLY_SEEK_BAR -> {
-                playerViewModel.refreshAudioProfilePreferences()
-                musicSlider?.setSeekBarStyle(Preferences.seekBarStyle)
-                musicSlider?.setColorScheme(playerViewModel.colorScheme)
-                musicSlider?.setAudioProfileState(
-                    playerViewModel.audioProfileStateFlow.value,
-                    Preferences.longAudioThresholdMs
-                )
-                musicSlider?.animateSquigglyProgress = playerViewModel.isPlaying
-            }
-            LONG_AUDIO_THRESHOLD_MINUTES -> {
-                playerViewModel.refreshAudioProfilePreferences()
-                musicSlider?.setAudioProfileState(
-                    playerViewModel.audioProfileStateFlow.value,
-                    Preferences.longAudioThresholdMs
-                )
-            }
-            HIGHLIGHT_DETECTION_MODE -> {
-                playerViewModel.refreshAudioProfilePreferences()
-            }
+            SQUIGGLY_SEEK_BAR,
+            LONG_AUDIO_THRESHOLD_MINUTES,
+            HIGHLIGHT_DETECTION_MODE -> Unit
             ENABLE_SCROLLING_TEXT -> {
                 val marquee = sharedPreferences.getBoolean(key, false)
                 setMarquee(songTitleView, songArtistView, songInfoView, marquee = marquee)

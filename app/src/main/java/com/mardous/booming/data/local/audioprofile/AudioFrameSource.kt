@@ -55,8 +55,7 @@ fun interface PcmChunkConsumer {
 data class CoarseDecodeResult(
     val durationMs: Long,
     val seekable: Boolean,
-    val isSeekableFast: Boolean = false,
-    val averageSeekMs: Double = Double.MAX_VALUE
+    val isSeekableFast: Boolean = false
 )
 
 data class RefinedDecodeResult(
@@ -68,6 +67,8 @@ data class RefinedDecodeResult(
  * Seam abstracting decoded PCM frame delivery for Stage 1 coarse seek-sampling and Stage 2 refinement.
  */
 interface AudioFrameSource {
+    suspend fun probeDurationMs(request: AudioAnalysisRequest): Long = request.durationMs
+
     suspend fun decodeCoarse(
         request: AudioAnalysisRequest,
         anchorCount: Int,

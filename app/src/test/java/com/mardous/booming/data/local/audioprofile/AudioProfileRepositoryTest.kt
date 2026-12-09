@@ -706,8 +706,7 @@ class AudioProfileRepositoryTest {
                 return CoarseDecodeResult(
                     durationMs = longDurationMs,
                     seekable = true,
-                    isSeekableFast = true,
-                    averageSeekMs = 2.0
+                    isSeekableFast = true
                 )
             }
 
@@ -828,8 +827,7 @@ class AudioProfileRepositoryTest {
             return CoarseDecodeResult(
                 durationMs = durationMs,
                 seekable = true,
-                isSeekableFast = isSeekableFast,
-                averageSeekMs = if (isSeekableFast) 4.0 else 25.0
+                isSeekableFast = isSeekableFast
             )
         }
 
@@ -906,5 +904,141 @@ class AudioProfileRepositoryTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `strided fast-seek over 2 hours interpolates skipped buckets and avoids zero holes`() = runBlocking {
+        val durationMs = 2 * 3_600_000L + 600_000L // 2h 10m -> bucketDurationMs = 2_000L
+        val sampleRate = 8_000
+        val source = object : AudioFrameSource {
+            private val delegate = SyntheticAudioFrameSource(
+                durationMs = durationMs,
+                sampleRate = sampleRate,
+                channels = 2,
+                seekable = true,
+                isSeekableFast = true
+            ) { timeSec ->
+                if (timeSec in 3_600.0..3_720.0) {
+                    val s = (0.45 * sin(2.0 * PI * 2800.0 * timeSec)).toFloat()
+                    s to 0f
+                } else {
+                    val b = (0.05 * sin(2.0 * PI * 200.0 * timeSec)).toFloat()
+                    b to b
+                }
+            }
+
+            override suspend fun decodeCoarse(
+                request: AudioAnalysisRequest,
+                anchorCount: Int,
+                onChunk: PcmChunkConsumer
+            ): CoarseDecodeResult = delegate.decodeCoarse(request, anchorCount, onChunk)
+
+            override suspend fun decodeRefined(
+                request: AudioAnalysisRequest,
+                isSeekableFast: Boolean,
+                bucketDurationMs: Long,
+                onChunk: PcmChunkConsumer,
+                onProgressFraction: (Float) -> Unit
+            ): RefinedDecodeResult {
+                // Skip every 4th bucket to simulate SEEK_TO_CLOSEST_SYNC alignment landing outside a bucket
+                val stepMs = bucketDurationMs
+                var t = 0L
+                var idx = 0
+                while (t < durationMs) {
+                    if (idx % 4 != 2) {
+                        val buffer = ByteBuffer.allocate((sampleRate / 4) * 2 * 2).order(ByteOrder.LITTLE_ENDIAN)
+                        for (f in 0 until sampleRate / 4) {
+                            val sec = (t / 1000.0) + f.toDouble() / sampleRate
+                            val (l, r) = if (sec in 3_600.0..3_720.0) {
+                                (0.45 * sin(2.0 * PI * 2800.0 * sec)).toFloat() to 0f
+                            } else {
+                                val b = (0.05 * sin(2.0 * PI * 200.0 * sec)).toFloat()
+                                b to b
+                            }
+                            buffer.putShort((l * 32767f).toInt().toShort())
+                            buffer.putShort((r * 32767f).toInt().toShort())
+                        }
+                        buffer.flip()
+                        onChunk.onChunk(t * 1_000L, sampleRate, 2, PcmSampleDecoder.ENCODING_PCM_16BIT, buffer)
+                    }
+                    t += stepMs
+                    idx++
+                }
+                return RefinedDecodeResult(durationMs = durationMs, completed = true)
+            }
+        }
+        val repo = AudioProfileRepository(
+            frameSource = source,
+            cacheStore = AudioProfileCacheStore(cacheDir = tempFolder.newFolder("profiles")),
+            analysisDispatcher = Dispatchers.Unconfined
+        )
+        val states = repo.observeProfile(
+            AudioAnalysisRequest(
+                songId = 501L,
+                sourceKey = "strided-gap",
+                uriString = "content://strided-gap",
+                filePath = "/strided.flac",
+                durationMs = durationMs,
+                fileSize = 2_000_000_000L,
+                lastModified = 100L
+            )
+        ).toList()
+
+        val refined = states.last() as AudioProfileState.Ready
+        assertTrue(refined.profile.isRefined)
+        assertTrue(refined.profile.rmsBuckets.all { it > 0.01f })
+        assertEquals(1, refined.highlights.size)
+        assertTrue(refined.highlights.first().startMs in 3_580_000L..3_615_000L)
+        assertTrue(refined.highlights.first().endMs in 3_705_000L..3_740_000L)
+    }
+
+    @Test
+    fun `missing request duration probes actual duration instead of corrupting cache with one bucket`() = runBlocking {
+        val actualDurationMs = 120_000L
+        val delegate = SyntheticAudioFrameSource(
+            durationMs = actualDurationMs,
+            sampleRate = 8_000,
+            channels = 2,
+            seekable = false,
+            isSeekableFast = false
+        ) { timeSec ->
+            val b = (0.2 * sin(2.0 * PI * 300.0 * timeSec)).toFloat()
+            b to b
+        }
+        val probingSource = object : AudioFrameSource {
+            override suspend fun probeDurationMs(request: AudioAnalysisRequest): Long = actualDurationMs
+            override suspend fun decodeCoarse(
+                request: AudioAnalysisRequest,
+                anchorCount: Int,
+                onChunk: PcmChunkConsumer
+            ): CoarseDecodeResult = delegate.decodeCoarse(request, anchorCount, onChunk)
+            override suspend fun decodeRefined(
+                request: AudioAnalysisRequest,
+                isSeekableFast: Boolean,
+                bucketDurationMs: Long,
+                onChunk: PcmChunkConsumer,
+                onProgressFraction: (Float) -> Unit
+            ): RefinedDecodeResult = delegate.decodeRefined(request, isSeekableFast, bucketDurationMs, onChunk, onProgressFraction)
+        }
+        val repo = AudioProfileRepository(
+            frameSource = probingSource,
+            cacheStore = AudioProfileCacheStore(cacheDir = tempFolder.newFolder("profiles")),
+            analysisDispatcher = Dispatchers.Unconfined
+        )
+        val states = repo.observeProfile(
+            AudioAnalysisRequest(
+                songId = 502L,
+                sourceKey = "zero-duration",
+                uriString = "content://zero-duration",
+                filePath = "/zero.flac",
+                durationMs = 0L,
+                fileSize = 5_000_000L,
+                lastModified = 100L
+            )
+        ).toList()
+
+        val refined = states.last() as AudioProfileState.Ready
+        assertEquals(actualDurationMs, refined.profile.durationMs)
+        assertEquals(120, refined.profile.rmsBuckets.size)
     }
 }

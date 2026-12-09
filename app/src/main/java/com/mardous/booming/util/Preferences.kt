@@ -188,12 +188,16 @@ object Preferences : KoinComponent {
         get() = seekBarStyle == SeekBarStyle.Squiggly
 
     var longAudioThresholdMinutes: Int
-        get() = runCatching {
-            preferences.getString(LONG_AUDIO_THRESHOLD_MINUTES, null)?.toIntOrNull()
-        }.getOrNull() ?: runCatching {
-            preferences.getInt(LONG_AUDIO_THRESHOLD_MINUTES, 15)
-        }.getOrDefault(15)
+        get() = resolveLongAudioThresholdMinutes(preferences)
         set(value) = preferences.edit { putString(LONG_AUDIO_THRESHOLD_MINUTES, value.toString()) }
+
+    fun resolveLongAudioThresholdMinutes(prefs: SharedPreferences): Int {
+        return runCatching {
+            prefs.getString(LONG_AUDIO_THRESHOLD_MINUTES, null)?.toIntOrNull()
+        }.getOrNull() ?: runCatching {
+            prefs.getInt(LONG_AUDIO_THRESHOLD_MINUTES, 15)
+        }.getOrDefault(15)
+    }
 
     val longAudioThresholdMs: Long
         get() = longAudioThresholdMinutes.coerceAtLeast(1) * 60_000L
