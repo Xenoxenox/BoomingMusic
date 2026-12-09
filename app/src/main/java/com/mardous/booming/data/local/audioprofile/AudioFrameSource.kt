@@ -23,7 +23,7 @@ data class AudioAnalysisRequest(
             song: Song,
             detectionMode: HighlightDetectionMode = HighlightDetectionMode.AsmrBinaural
         ): AudioAnalysisRequest {
-            val uriString = song.uri.toString()
+            val uriString = runCatching { song.uri.toString() }.getOrDefault("")
             val sourceKey = uriString.ifBlank { song.data }
             return AudioAnalysisRequest(
                 songId = song.id,

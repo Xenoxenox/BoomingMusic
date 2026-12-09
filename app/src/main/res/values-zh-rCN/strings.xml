@@ -595,6 +595,7 @@
     <string name="highlight_detection_mode_general_loudness">通用响度</string>
     <string name="clear_audio_profile_cache_title">清除声能轮廓缓存</string>
     <string name="clear_audio_profile_cache_summary">移除已缓存的声能轮廓与高能区段数据。</string>
+    <string name="audio_profile_cache_cleared">已清除声能轮廓缓存。</string>
     <string name="highlight_segment_label">高能 #%d</string>
     <string name="previous_highlight_segment">上一个高能区段</string>
     <string name="next_highlight_segment">下一个高能区段</string>

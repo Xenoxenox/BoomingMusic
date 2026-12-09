@@ -27,6 +27,10 @@ import com.mardous.booming.core.audio.AudioOutputObserver
 import com.mardous.booming.core.storage.StorageAccessManager
 import com.mardous.booming.data.local.EditTarget
 import com.mardous.booming.data.local.MediaStoreWriter
+import com.mardous.booming.data.local.audioprofile.AudioFrameSource
+import com.mardous.booming.data.local.audioprofile.AudioProfileCacheStore
+import com.mardous.booming.data.local.audioprofile.AudioProfileRepository
+import com.mardous.booming.data.local.audioprofile.MediaCodecAudioFrameSource
 import com.mardous.booming.data.local.backup.BackupManager
 import com.mardous.booming.data.model.Genre
 import com.mardous.booming.data.remote.deezer.DeezerService
@@ -89,6 +93,7 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.bind
 import org.koin.dsl.module
+import java.io.File
 
 val networkModule = module {
     factory { jsonHttpClient(okHttpClient = get()) }
@@ -292,6 +297,23 @@ private val dataModule = module {
     single {
         RealAutoEqRepository(gitHubService = get(), autoEqDao = get())
     } bind AutoEqRepository::class
+
+    single<AudioFrameSource> {
+        MediaCodecAudioFrameSource(context = androidContext())
+    }
+
+    single {
+        AudioProfileCacheStore(
+            cacheDir = File(androidContext().noBackupFilesDir, "audio_profiles")
+        )
+    }
+
+    single {
+        AudioProfileRepository(
+            frameSource = get(),
+            cacheStore = get()
+        )
+    }
 }
 
 private val viewModule = module {
@@ -304,7 +326,12 @@ private val viewModule = module {
     }
 
     viewModel {
-        PlayerViewModel(preferences = get(), queueStateHolder = get(), repository = get())
+        PlayerViewModel(
+            preferences = get(),
+            queueStateHolder = get(),
+            repository = get(),
+            audioProfileRepository = get()
+        )
     }
 
     viewModel {
