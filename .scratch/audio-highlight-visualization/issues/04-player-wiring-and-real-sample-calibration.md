@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Two-Stage Acoustic Analyzer, MediaCodec Adapter & Binary Cache; 03: Custom View Waveform Seekbar, Compact Nav Row & Floating Zoom Strip
 
-**Status:** claimed
+**Status:** resolved
 
 ## Acceptance Criteria
 
