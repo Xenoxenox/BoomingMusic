@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Preferences, Domain Models & Highlight Timeline Controller
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ## Acceptance Criteria
 
