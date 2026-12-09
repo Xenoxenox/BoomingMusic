@@ -103,6 +103,7 @@ import com.mardous.booming.util.ON_CLEAR_QUEUE_ACTION
 import com.mardous.booming.util.ON_SONG_CLICK_ACTION
 import com.mardous.booming.util.PREFERRED_IMAGE_SIZE
 import com.mardous.booming.util.Preferences
+import com.mardous.booming.util.SEEK_BAR_STYLE
 import com.mardous.booming.util.TRASH_MUSIC_FILES
 import com.mardous.booming.util.USE_CUSTOM_FONT
 import com.mardous.booming.util.USE_FOLDER_ART
@@ -122,6 +123,11 @@ class AppearancePreferencesFragment : PreferenceScreenFragment() {
 class NowPlayingPreferencesFragment : PreferenceScreenFragment() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.preferences_screen_now_playing)
+        findPreference<ListPreference>(SEEK_BAR_STYLE)?.let { preference ->
+            if (preference.sharedPreferences?.contains(SEEK_BAR_STYLE) != true) {
+                preference.value = Preferences.seekBarStyle.preferenceValue
+            }
+        }
     }
 }
 

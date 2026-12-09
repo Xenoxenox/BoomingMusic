@@ -121,6 +121,44 @@
         <item>lrc</item>
     </string-array>
 
+    <string-array name="pref_seek_bar_style_entries">
+        <item>@string/seek_bar_style_standard</item>
+        <item>@string/seek_bar_style_squiggly</item>
+        <item>@string/seek_bar_style_waveform</item>
+    </string-array>
+
+    <string-array name="pref_seek_bar_style_values">
+        <item>standard</item>
+        <item>squiggly</item>
+        <item>waveform</item>
+    </string-array>
+
+    <string-array name="pref_long_audio_threshold_entries">
+        <item>@string/long_audio_threshold_5m</item>
+        <item>@string/long_audio_threshold_10m</item>
+        <item>@string/long_audio_threshold_15m</item>
+        <item>@string/long_audio_threshold_30m</item>
+        <item>@string/long_audio_threshold_60m</item>
+    </string-array>
+
+    <string-array name="pref_long_audio_threshold_values">
+        <item>5</item>
+        <item>10</item>
+        <item>15</item>
+        <item>30</item>
+        <item>60</item>
+    </string-array>
+
+    <string-array name="pref_highlight_detection_mode_entries">
+        <item>@string/highlight_detection_mode_asmr_binaural</item>
+        <item>@string/highlight_detection_mode_general_loudness</item>
+    </string-array>
+
+    <string-array name="pref_highlight_detection_mode_values">
+        <item>asmr_binaural</item>
+        <item>general_loudness</item>
+    </string-array>
+
     <string-array name="pref_playlists_cutoff_entries">
         <item>@string/today</item>
         <item>@string/yesterday</item>
