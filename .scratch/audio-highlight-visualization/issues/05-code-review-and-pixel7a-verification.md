@@ -4,11 +4,11 @@
 
 **Blocked by:** 04: Player ViewModel/Controls Wiring, DI & Real Sample Calibration
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Acceptance Criteria
 
-- [ ] Two-axis code review (Standards + Spec) completed and all actionable findings fixed.
-- [ ] `./gradlew testGithubDebugUnitTest :app:assembleGithubDebug` exits 0 with all unit tests passing.
-- [ ] Pixel 7a real-device test passes with real multi-hour FLAC + short track: instant playback, Stage 1/2 completion without OOM, verified compact cache file & reopen cache hit, verified 3s **Lead-in** seek via `media_session`, and visually inspected screenshots of main waveform + **Zoom Strip** across >= 2 Now Playing skins.
-- [ ] Temporary worktrees removed and all spec/issue files updated to `Status: resolved`.
+- [x] Two-axis code review (Standards + Spec) completed and all actionable findings fixed.
+- [x] `./gradlew testGithubDebugUnitTest :app:assembleGithubDebug` exits 0 with all unit tests passing.
+- [x] Pixel 7a real-device test passes with real multi-hour FLAC + short track: instant playback, Stage 1/2 completion without OOM, verified compact cache file & reopen cache hit, verified 3s **Lead-in** seek via `media_session`, and visually inspected screenshots of main waveform + **Zoom Strip** across >= 2 Now Playing skins.
+- [x] Temporary worktrees removed and all spec/issue files updated to `Status: resolved`.

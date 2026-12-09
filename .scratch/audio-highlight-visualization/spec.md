@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Audio Highlight Visualization Specification
 

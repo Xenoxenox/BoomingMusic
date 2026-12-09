@@ -8,9 +8,9 @@
 
 ## Acceptance Criteria
 
-- [ ] `MusicSlider` supports switching among `Standard`, `Squiggly`, and `Waveform` styles at runtime while keeping existing `Slider`/`SeekBar` listeners functional and adding `Long` millisecond seek/preview callbacks.
-- [ ] `WaveformSeekBarView` renders symmetric bars with high-contrast **Highlight Segment** accents derived from `PlayerColorScheme` (with single-color tint fallback), shows an immediate scrubbable placeholder before Stage 1 completes, and locks parent touch interception during drags.
-- [ ] Compact navigation capsule (`◀ i/N ▶` + zoom button) hides automatically on short tracks or tracks with zero **Highlight Segments**.
-- [ ] Floating `WaveformZoomPopup` displays full-screen-width directly above `MusicSlider` across inline-timestamp and below-timestamp skins without layout shifts, supporting `2m / 10m / 30m` span switching and second-level scrubbing.
-- [ ] `View.animateTintColor` natively tints the waveform container instead of falling back to `backgroundTintList`.
-- [ ] `./gradlew testGithubDebugUnitTest :app:compileGithubDebugKotlin` passes cleanly.
+- [x] `MusicSlider` supports switching among `Standard`, `Squiggly`, and `Waveform` styles at runtime while keeping existing `Slider`/`SeekBar` listeners functional and adding `Long` millisecond seek/preview callbacks.
+- [x] `WaveformSeekBarView` renders symmetric bars with high-contrast **Highlight Segment** accents derived from `PlayerColorScheme` (with single-color tint fallback), shows an immediate scrubbable placeholder before Stage 1 completes, and locks parent touch interception during drags.
+- [x] Compact navigation capsule (`◀ i/N ▶` + zoom button) hides automatically on short tracks or tracks with zero **Highlight Segments**.
+- [x] Floating `WaveformZoomPopup` displays full-screen-width directly above `MusicSlider` across inline-timestamp and below-timestamp skins without layout shifts, supporting `2m / 10m / 30m` span switching and second-level scrubbing.
+- [x] `View.animateTintColor` natively tints the waveform container instead of falling back to `backgroundTintList`.
+- [x] `./gradlew testGithubDebugUnitTest :app:compileGithubDebugKotlin` passes cleanly.

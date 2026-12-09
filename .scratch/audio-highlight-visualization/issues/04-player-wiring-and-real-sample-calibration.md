@@ -8,8 +8,8 @@
 
 ## Acceptance Criteria
 
-- [ ] Koin DI resolves all audio profile components cleanly without runtime cycles or missing bindings.
-- [ ] `PlayerViewModel` cancels in-flight analysis immediately on song switch and emits `Idle` when seekbar style is not `Waveform`.
-- [ ] All 7 Now Playing styles receive live **Energy Profile**, **Highlight Segment**, color scheme, and preference updates through `AbsPlayerControlsFragment`, with exact `Long` ms seeking and 3s **Lead-in** highlight jumps.
-- [ ] Offline calibration results on real `filester` 4–5+ hour FLACs confirm sensible **Highlight Segment** counts/durations, **Transient Spike** suppression, and lower scores on center-panned talking; tuned parameters and regression tests are committed, and temporary calibration PCM artifacts are cleaned up.
-- [ ] `./gradlew testGithubDebugUnitTest :app:assembleGithubDebug` passes cleanly.
+- [x] Koin DI resolves all audio profile components cleanly without runtime cycles or missing bindings.
+- [x] `PlayerViewModel` cancels in-flight analysis immediately on song switch and emits `Idle` when seekbar style is not `Waveform`.
+- [x] All 7 Now Playing styles receive live **Energy Profile**, **Highlight Segment**, color scheme, and preference updates through `AbsPlayerControlsFragment`, with exact `Long` ms seeking and 3s **Lead-in** highlight jumps.
+- [x] Offline calibration results on real `filester` 4–5+ hour FLACs confirm sensible **Highlight Segment** counts/durations, **Transient Spike** suppression, and lower scores on center-panned talking; tuned parameters and regression tests are committed, and temporary calibration PCM artifacts are cleaned up.
+- [x] `./gradlew testGithubDebugUnitTest :app:assembleGithubDebug` passes cleanly.
