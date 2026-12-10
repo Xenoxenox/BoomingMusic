@@ -31,7 +31,7 @@ import com.mardous.booming.extensions.resources.surfaceColor
 /**
  * Custom symmetric vertical-bar waveform seekbar driven by [HighlightTimelineController].
  * Supports immediate placeholder scrubbing, two-layer contrast rendering for Highlight Segments,
- * unclipped scrub tooltip pills, boundary haptic ticks, and long-press / upward-drag Zoom Strip transfer.
+ * unclipped scrub tooltip pills, boundary haptic ticks, and upward-drag Zoom Strip transfer.
  */
 class WaveformSeekBarView @JvmOverloads constructor(
     context: Context,
@@ -44,8 +44,8 @@ class WaveformSeekBarView @JvmOverloads constructor(
         fun onScrubPreview(positionMs: Long, durationMs: Long)
         fun onScrubEnd(positionMs: Long)
         fun onScrubCancel(restorePositionMs: Long)
-        fun onRequestZoomStrip(centerMs: Long, initialRawX: Float, fromActiveTouch: Boolean)
-        fun onZoomDragMove(rawX: Float)
+        fun onRequestZoomStrip(centerMs: Long, preScrubPositionMs: Long, initialRawX: Float, upwardDp: Float)
+        fun onZoomDragMove(rawX: Float, upwardDp: Float)
         fun onZoomDragEnd()
         fun onZoomDragCancel()
     }
@@ -53,7 +53,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
     private val controller = HighlightTimelineController()
     private val barDrawer = WaveformBarDrawer()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private val upwardDragThresholdPx = UPWARD_DRAG_THRESHOLD_DP.dp(context).toFloat()
     private val preferredHeightPx = PREFERRED_HEIGHT_DP.dp(context)
     private val barWidthPx = BAR_WIDTH_DP.dp(context).toFloat().coerceAtLeast(2f)
     private val minGapPx = MIN_GAP_DP.dp(context).toFloat().coerceAtLeast(1.5f)
@@ -83,7 +82,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
     private var hasTransferredToZoom = false
     private var downX = 0f
     private var downY = 0f
-    private var lastRawX = 0f
     private var scrubPositionMs = 0L
     private var preScrubPositionMs = 0L
     private var lastScrubHighlight: HighlightSegment? = null
@@ -94,12 +92,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
     private var tooltipPopup: PopupWindow? = null
     private var tooltipTextView: TextView? = null
     private val anchorLocation = IntArray(2)
-
-    private val longPressRunnable = Runnable {
-        if (isScrubbing && !isDraggingHorizontal && !hasTransferredToZoom) {
-            triggerZoomTransfer(lastRawX)
-        }
-    }
 
     init {
         isFocusable = true
@@ -183,7 +175,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(longPressRunnable)
         stopLoadingAnimation()
         dismissTooltip()
         super.onDetachedFromWindow()
@@ -232,7 +223,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
                 hasTransferredToZoom = false
                 downX = event.x
                 downY = event.y
-                lastRawX = event.rawX
                 preScrubPositionMs = currentEffectivePositionMs()
 
                 val fraction = xToFraction(event.x)
@@ -246,29 +236,28 @@ class WaveformSeekBarView @JvmOverloads constructor(
                 rebuildTimeline(positionOverrideMs = scrubState.positionMs)
                 showOrUpdateTooltip(event.x, scrubState)
                 invalidate()
-
-                removeCallbacks(longPressRunnable)
-                postDelayed(longPressRunnable, LONG_PRESS_ZOOM_TIMEOUT_MS)
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
                 if (!isScrubbing) return false
-                lastRawX = event.rawX
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val upwardDp = (downY - event.y) / density
 
                 if (hasTransferredToZoom) {
-                    interactionListener?.onZoomDragMove(event.rawX)
+                    interactionListener?.onZoomDragMove(event.rawX, upwardDp)
                     return true
                 }
 
-                if (downY - event.y > upwardDragThresholdPx) {
-                    triggerZoomTransfer(event.rawX)
+                if (controller.isLongFormAudio(currentEffectiveDurationMs(), longAudioThresholdMs) &&
+                    upwardDp >= HighlightTimelineController.ZOOM_ENTRY_UPWARD_DP
+                ) {
+                    triggerZoomTransfer(event.rawX, upwardDp)
                     return true
                 }
 
                 if (!isDraggingHorizontal && kotlin.math.abs(event.x - downX) > touchSlop) {
                     isDraggingHorizontal = true
-                    removeCallbacks(longPressRunnable)
                 }
 
                 val fraction = xToFraction(event.x)
@@ -288,7 +277,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
-                removeCallbacks(longPressRunnable)
                 dismissTooltip()
                 if (!isScrubbing) return false
                 isScrubbing = false
@@ -311,7 +299,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPressRunnable)
                 dismissTooltip()
                 if (!isScrubbing) return false
                 isScrubbing = false
@@ -337,13 +324,17 @@ class WaveformSeekBarView @JvmOverloads constructor(
         return super.performClick()
     }
 
-    private fun triggerZoomTransfer(rawX: Float) {
+    private fun triggerZoomTransfer(rawX: Float, upwardDp: Float) {
         if (hasTransferredToZoom) return
         hasTransferredToZoom = true
-        removeCallbacks(longPressRunnable)
         dismissTooltip()
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        interactionListener?.onRequestZoomStrip(scrubPositionMs, rawX, fromActiveTouch = true)
+        interactionListener?.onRequestZoomStrip(
+            centerMs = scrubPositionMs,
+            preScrubPositionMs = preScrubPositionMs,
+            initialRawX = rawX,
+            upwardDp = upwardDp
+        )
     }
 
     private fun evaluateScrub(
@@ -523,8 +514,6 @@ class WaveformSeekBarView @JvmOverloads constructor(
         private const val MIN_DOT_HEIGHT_DP = 3f
         private const val MAX_BAR_HEIGHT_DP = 28f
         private const val HIGHLIGHT_CAP_BONUS_DP = 1f
-        private const val UPWARD_DRAG_THRESHOLD_DP = 36f
-        private const val LONG_PRESS_ZOOM_TIMEOUT_MS = 350L
         private const val LOADING_PULSE_DURATION_MS = 850L
         private const val TOOLTIP_SCREEN_MARGIN_DP = 12
         private const val TOOLTIP_VERTICAL_GAP_DP = 10

@@ -200,12 +200,12 @@ class HighlightTimelineControllerTest {
     }
 
     @Test
-    fun `Zoom Strip clamps 2m 10m and 30m windows within track bounds on 8-hour track`() {
+    fun `Zoom Strip clamps 2m and 10m windows within track bounds on 8-hour track`() {
         val eightHoursMs = 28_800_000L
 
         assertEquals(120_000L, HighlightTimelineController.ZoomSpan.TwoMinutes.durationMs)
         assertEquals(600_000L, HighlightTimelineController.ZoomSpan.TenMinutes.durationMs)
-        assertEquals(1_800_000L, HighlightTimelineController.ZoomSpan.ThirtyMinutes.durationMs)
+        assertEquals(2, HighlightTimelineController.ZoomSpan.entries.size)
 
         // Centered in middle of 8h track with 10m span -> [14_100_000, 14_700_000]
         val mid10m = controller.computeZoomWindow(
@@ -216,14 +216,14 @@ class HighlightTimelineControllerTest {
         assertEquals(14_100_000L, mid10m.startMs)
         assertEquals(14_700_000L, mid10m.endMs)
 
-        // Near start with 30m span -> clamped to [0, 1_800_000]
-        val start30m = controller.computeZoomWindow(
-            centerMs = 200_000L,
+        // Near start with 10m span -> clamped to [0, 600_000]
+        val start10m = controller.computeZoomWindow(
+            centerMs = 100_000L,
             durationMs = eightHoursMs,
-            span = HighlightTimelineController.ZoomSpan.ThirtyMinutes
+            span = HighlightTimelineController.ZoomSpan.TenMinutes
         )
-        assertEquals(0L, start30m.startMs)
-        assertEquals(1_800_000L, start30m.endMs)
+        assertEquals(0L, start10m.startMs)
+        assertEquals(600_000L, start10m.endMs)
 
         // Near end with 2m span -> clamped to [28_680_000, 28_800_000]
         val end2m = controller.computeZoomWindow(
@@ -298,5 +298,338 @@ class HighlightTimelineControllerTest {
             28_800_000L,
             controller.zoomTouchToPositionMs(1.0, zoomStrip.windowStartMs, zoomStrip.windowEndMs)
         )
+    }
+
+    @Test
+    fun `tryEnterZoomSession gates on Long-Form Audio and 36dp upward threshold and enters 10m with zero playhead jump`() {
+        val longDurationMs = 15_300_000L // 4h15m
+        val shortDurationMs = 600_000L // 10m < 15m default threshold
+        val h1 = HighlightSegment(1, 7_100_000L, 7_300_000L, 0.9f, 0.8f)
+
+        // Short track rejects upward drag even well above threshold
+        assertNull(
+            controller.tryEnterZoomSession(
+                upwardDp = 48f,
+                initialRawX = 500f,
+                currentPositionMs = 300_000L,
+                preScrubPositionMs = 120_000L,
+                durationMs = shortDurationMs,
+                highlights = listOf(h1)
+            )
+        )
+
+        // Below 36dp or non-finite upwardDp rejects entry on Long-Form Audio
+        assertNull(
+            controller.tryEnterZoomSession(
+                upwardDp = 35.9f,
+                initialRawX = 500f,
+                currentPositionMs = 7_200_000L,
+                preScrubPositionMs = 1_000_000L,
+                durationMs = longDurationMs,
+                highlights = listOf(h1)
+            )
+        )
+        assertNull(
+            controller.tryEnterZoomSession(
+                upwardDp = Float.NaN,
+                initialRawX = 500f,
+                currentPositionMs = 7_200_000L,
+                preScrubPositionMs = 1_000_000L,
+                durationMs = longDurationMs,
+                highlights = listOf(h1)
+            )
+        )
+
+        // At 36dp on Long-Form Audio -> enters TenMinutes centered with zero jump
+        val session = controller.tryEnterZoomSession(
+            upwardDp = HighlightTimelineController.ZOOM_ENTRY_UPWARD_DP,
+            initialRawX = 540f,
+            currentPositionMs = 7_200_000L,
+            preScrubPositionMs = 1_000_000L,
+            durationMs = longDurationMs,
+            highlights = listOf(h1)
+        )!!
+
+        assertEquals(HighlightTimelineController.ZoomSpan.TenMinutes, session.span)
+        assertEquals(6_900_000L, session.windowStartMs)
+        assertEquals(7_500_000L, session.windowEndMs)
+        assertEquals(7_200_000L, session.positionMs)
+        assertEquals(1_000_000L, session.preScrubPositionMs)
+        assertEquals(540f, session.anchorRawX, 1e-6f)
+        assertEquals(0.5, session.anchorFraction, 1e-9)
+        assertEquals(h1, session.activeHighlight)
+        assertEquals(
+            7_200_000L,
+            controller.zoomTouchToPositionMs(session.anchorFraction, session.windowStartMs, session.windowEndMs)
+        )
+
+        // Near start edge: window clamps to [0, 600_000] while anchorFraction preserves exact playhead
+        val edgeSession = controller.tryEnterZoomSession(
+            upwardDp = 40f,
+            initialRawX = 200f,
+            currentPositionMs = 150_000L,
+            preScrubPositionMs = 60_000L,
+            durationMs = longDurationMs,
+            highlights = listOf(h1)
+        )!!
+        assertEquals(0L, edgeSession.windowStartMs)
+        assertEquals(600_000L, edgeSession.windowEndMs)
+        assertEquals(150_000L, edgeSession.positionMs)
+        assertEquals(0.25, edgeSession.anchorFraction, 1e-9)
+    }
+
+    @Test
+    fun `updateZoomSession maps horizontal drag within window, clamps bounds, and reverses immediately without dead-zone`() {
+        val longDurationMs = 15_300_000L // 4h15m
+        // Window is [6_900_000, 7_500_000] (600_000ms), initial position 7_200_000ms -> anchorFraction = 0.5
+        val initial = controller.tryEnterZoomSession(
+            upwardDp = 40f,
+            initialRawX = 500f,
+            currentPositionMs = 7_200_000L,
+            preScrubPositionMs = 1_000_000L,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )!!
+
+        // Drag +200px across 1000px strip -> fraction 0.5 + 0.2 = 0.7 -> 6_900_000 + 420_000 = 7_320_000
+        val moveRight = controller.updateZoomSession(
+            session = initial,
+            rawX = 700f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertFalse(moveRight.tierChanged)
+        assertFalse(moveRight.shouldTriggerHaptic)
+        assertEquals(7_320_000L, moveRight.session.positionMs)
+        assertEquals(6_900_000L, moveRight.session.windowStartMs)
+        assertEquals(7_500_000L, moveRight.session.windowEndMs)
+
+        // Overshoot past right edge: rawX = 1400f -> delta = +900px from 500f -> unclamped = 1.4 -> clamped = 1.0
+        // Re-anchors at anchorFraction = 1.0, anchorRawX = 1400f
+        val overshootRight = controller.updateZoomSession(
+            session = moveRight.session,
+            rawX = 1400f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(7_500_000L, overshootRight.session.positionMs)
+        assertEquals(1.0, overshootRight.session.anchorFraction, 1e-9)
+        assertEquals(1400f, overshootRight.session.anchorRawX, 1e-6f)
+        // Window did not auto-pan
+        assertEquals(6_900_000L, overshootRight.session.windowStartMs)
+        assertEquals(7_500_000L, overshootRight.session.windowEndMs)
+
+        // Reverse immediately by -100px (1400 -> 1300) -> fraction = 0.9 -> 7_440_000 (no dead zone!)
+        val reverseFromRight = controller.updateZoomSession(
+            session = overshootRight.session,
+            rawX = 1300f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(7_440_000L, reverseFromRight.session.positionMs)
+
+        // Overshoot past left edge: rawX = 0f -> fraction < 0 -> clamped 0.0 -> 6_900_000, re-anchored at 0f / 0.0
+        val overshootLeft = controller.updateZoomSession(
+            session = reverseFromRight.session,
+            rawX = 0f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(6_900_000L, overshootLeft.session.positionMs)
+        assertEquals(0.0, overshootLeft.session.anchorFraction, 1e-9)
+        assertEquals(0f, overshootLeft.session.anchorRawX, 1e-6f)
+
+        // Reverse immediately by +100px (0 -> 100) -> fraction = 0.1 -> 6_960_000
+        val reverseFromLeft = controller.updateZoomSession(
+            session = overshootLeft.session,
+            rawX = 100f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(6_960_000L, reverseFromLeft.session.positionMs)
+    }
+
+    @Test
+    fun `updateZoomSession switches between 10m and 2m tiers with hysteresis, zero playhead jump, locked mode, and haptics`() {
+        val longDurationMs = 15_300_000L // 4h15m
+        // Start at 7_200_000ms (2:00:00) in TenMinutes
+        val entry = controller.tryEnterZoomSession(
+            upwardDp = 40f,
+            initialRawX = 500f,
+            currentPositionMs = 7_200_000L,
+            preScrubPositionMs = 1_000_000L,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )!!
+
+        // Drag right by +100px across 1000px strip -> fraction 0.6 -> 7_260_000ms, upwardDp = 95.9f (still TenMinutes)
+        val justBelowFine = controller.updateZoomSession(
+            session = entry,
+            rawX = 600f,
+            upwardDp = 95.9f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(HighlightTimelineController.ZoomSpan.TenMinutes, justBelowFine.session.span)
+        assertFalse(justBelowFine.tierChanged)
+        assertFalse(justBelowFine.shouldTriggerHaptic)
+        assertEquals(7_260_000L, justBelowFine.session.positionMs)
+
+        // Cross >= 96dp -> switches to TwoMinutes centered on 7_260_000 -> [7_200_000, 7_320_000]
+        // Zero playhead jump: position stays 7_260_000ms and anchor re-anchors at rawX=600f, fraction=0.5
+        val enterFine = controller.updateZoomSession(
+            session = justBelowFine.session,
+            rawX = 600f,
+            upwardDp = HighlightTimelineController.ZOOM_FINE_UPWARD_DP,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(HighlightTimelineController.ZoomSpan.TwoMinutes, enterFine.session.span)
+        assertTrue(enterFine.tierChanged)
+        assertTrue(enterFine.shouldTriggerHaptic)
+        assertEquals(7_260_000L, enterFine.session.positionMs)
+        assertEquals(7_200_000L, enterFine.session.windowStartMs)
+        assertEquals(7_320_000L, enterFine.session.windowEndMs)
+        assertEquals(600f, enterFine.session.anchorRawX, 1e-6f)
+        assertEquals(0.5, enterFine.session.anchorFraction, 1e-9)
+
+        // Move horizontally in 2m (+250px = +0.25 of 120_000ms = +30_000ms -> 7_290_000ms) while in hysteresis band [76dp, 96dp)
+        val inHysteresis = controller.updateZoomSession(
+            session = enterFine.session,
+            rawX = 850f,
+            upwardDp = HighlightTimelineController.ZOOM_COARSE_RETURN_UPWARD_DP, // 76.0dp stays in 2m
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(HighlightTimelineController.ZoomSpan.TwoMinutes, inHysteresis.session.span)
+        assertFalse(inHysteresis.tierChanged)
+        assertFalse(inHysteresis.shouldTriggerHaptic)
+        assertEquals(7_290_000L, inHysteresis.session.positionMs)
+
+        // Drop below 76dp (e.g. 75.9dp) -> returns to TenMinutes centered on 7_290_000 -> [6_990_000, 7_590_000], zero jump
+        val returnToCoarse = controller.updateZoomSession(
+            session = inHysteresis.session,
+            rawX = 850f,
+            upwardDp = 75.9f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(HighlightTimelineController.ZoomSpan.TenMinutes, returnToCoarse.session.span)
+        assertTrue(returnToCoarse.tierChanged)
+        assertTrue(returnToCoarse.shouldTriggerHaptic)
+        assertEquals(7_290_000L, returnToCoarse.session.positionMs)
+        assertEquals(6_990_000L, returnToCoarse.session.windowStartMs)
+        assertEquals(7_590_000L, returnToCoarse.session.windowEndMs)
+        assertEquals(850f, returnToCoarse.session.anchorRawX, 1e-6f)
+        assertEquals(0.5, returnToCoarse.session.anchorFraction, 1e-9)
+
+        // Dragging below 36dp (even negative upwardDp) stays locked in TenMinutes Zoom Strip
+        val lockedBelowEntry = controller.updateZoomSession(
+            session = returnToCoarse.session,
+            rawX = 950f,
+            upwardDp = -10f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = emptyList()
+        )
+        assertEquals(HighlightTimelineController.ZoomSpan.TenMinutes, lockedBelowEntry.session.span)
+        assertFalse(lockedBelowEntry.tierChanged)
+        assertEquals(7_350_000L, lockedBelowEntry.session.positionMs)
+    }
+
+    @Test
+    fun `updateZoomSession triggers highlight boundary haptics and finish or cancel resolve final positions`() {
+        val longDurationMs = 15_300_000L
+        val h1 = HighlightSegment(1, 7_250_000L, 7_350_000L, 0.9f, 0.8f)
+        val h2 = HighlightSegment(2, 7_360_000L, 7_420_000L, 0.95f, 0.85f)
+        val highlights = listOf(h1, h2)
+
+        val entry = controller.tryEnterZoomSession(
+            upwardDp = 40f,
+            initialRawX = 500f,
+            currentPositionMs = 7_200_000L,
+            preScrubPositionMs = 1_234_567L,
+            durationMs = longDurationMs,
+            highlights = highlights
+        )!!
+        assertNull(entry.activeHighlight)
+
+        // Enter h1: 7_200_000 + 0.1 * 600_000 = 7_260_000 -> inside h1 -> haptic true
+        val enterH1 = controller.updateZoomSession(
+            session = entry,
+            rawX = 600f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = highlights
+        )
+        assertEquals(h1, enterH1.session.activeHighlight)
+        assertFalse(enterH1.tierChanged)
+        assertTrue(enterH1.shouldTriggerHaptic)
+
+        // Stay in h1: 7_320_000 -> no haptic
+        val stayH1 = controller.updateZoomSession(
+            session = enterH1.session,
+            rawX = 700f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = highlights
+        )
+        assertEquals(h1, stayH1.session.activeHighlight)
+        assertFalse(stayH1.shouldTriggerHaptic)
+
+        // Jump into h2: 7_380_000 -> haptic true
+        val enterH2 = controller.updateZoomSession(
+            session = stayH1.session,
+            rawX = 800f,
+            upwardDp = 45f,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = highlights
+        )
+        assertEquals(h2, enterH2.session.activeHighlight)
+        assertTrue(enterH2.shouldTriggerHaptic)
+
+        // Finish commits active position; cancel restores preScrubPositionMs
+        assertEquals(7_380_000L, controller.finishZoomSession(enterH2.session))
+        assertEquals(1_234_567L, controller.cancelZoomSession(enterH2.session))
+
+        // Edge-clamped tier switch near start of track preserves exact playhead and handles non-finite inputs safely
+        val nearStart = controller.tryEnterZoomSession(
+            upwardDp = 40f,
+            initialRawX = 300f,
+            currentPositionMs = 45_000L,
+            preScrubPositionMs = 10_000L,
+            durationMs = longDurationMs,
+            highlights = highlights
+        )!!
+        val fineNearStart = controller.updateZoomSession(
+            session = nearStart,
+            rawX = Float.NaN,
+            upwardDp = HighlightTimelineController.ZOOM_FINE_UPWARD_DP,
+            stripWidthPx = 1000f,
+            durationMs = longDurationMs,
+            highlights = highlights
+        )
+        assertEquals(HighlightTimelineController.ZoomSpan.TwoMinutes, fineNearStart.session.span)
+        assertEquals(0L, fineNearStart.session.windowStartMs)
+        assertEquals(120_000L, fineNearStart.session.windowEndMs)
+        assertEquals(45_000L, fineNearStart.session.positionMs)
+        assertEquals(45_000.0 / 120_000.0, fineNearStart.session.anchorFraction, 1e-9)
     }
 }
