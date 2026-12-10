@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Acceptance Criteria
 
-- [ ] Obsolete highlight-jump calculations, Lead-in / rewind-grace constants, and jump counter formatting are removed from the timeline controller, and obsolete jump unit tests are removed while all remaining timeline, tooltip, and haptic unit tests pass.
-- [ ] The `24 dp` bottom navigation row (`◀ i/N ▶` capsule and `🔍` button) is removed from the waveform slider container so the Waveform seekbar renders strictly as a single-row bar across all seven Now Playing styles.
-- [ ] Highlight-jump listener callbacks are removed from the waveform slider container, player slider host, player controls base, and floating **Zoom Strip** footer (`◀ ▶` hop buttons removed).
-- [ ] Unused string resources for previous/next highlight jump and open zoom strip are removed from English and Simplified Chinese string tables while keeping `Highlight #%d` / `高能 #%d`.
-- [ ] Unit tests and debug Kotlin compilation pass cleanly.
+- [x] Obsolete highlight-jump calculations, Lead-in / rewind-grace constants, and jump counter formatting are removed from the timeline controller, and obsolete jump unit tests are removed while all remaining timeline, tooltip, and haptic unit tests pass.
+- [x] The `24 dp` bottom navigation row (`◀ i/N ▶` capsule and `🔍` button) is removed from the waveform slider container so the Waveform seekbar renders strictly as a single-row bar across all seven Now Playing styles.
+- [x] Highlight-jump listener callbacks are removed from the waveform slider container, player slider host, player controls base, and floating **Zoom Strip** footer (`◀ ▶` hop buttons removed).
+- [x] Unused string resources for previous/next highlight jump and open zoom strip are removed from English and Simplified Chinese string tables while keeping `Highlight #%d` / `高能 #%d`.
+- [x] Unit tests and debug Kotlin compilation pass cleanly.

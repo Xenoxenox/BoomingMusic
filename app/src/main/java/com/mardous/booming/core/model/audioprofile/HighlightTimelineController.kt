@@ -14,10 +14,7 @@ class HighlightTimelineController {
         val visibleHighlights: List<HighlightSegment>,
         val activeHighlightIndex: Int?,
         val totalHighlights: Int
-    ) {
-        val counterText: String
-            get() = "${activeHighlightIndex ?: 0}/$totalHighlights"
-    }
+    )
 
     data class ScrubState(
         val positionMs: Long,
@@ -107,53 +104,6 @@ class HighlightTimelineController {
             totalHighlights = visibleHighlights.size
         )
     }
-
-    fun nextHighlightTargetMs(
-        positionMs: Long,
-        durationMs: Long,
-        highlights: List<HighlightSegment>,
-        longAudioThresholdMs: Long = DEFAULT_LONG_AUDIO_THRESHOLD_MS,
-        leadInMs: Long = DEFAULT_LEAD_IN_MS
-    ): Long? {
-        val visible = filterVisibleHighlights(durationMs, highlights, longAudioThresholdMs)
-        if (visible.isEmpty()) return null
-
-        val insideIndex = visible.indexOfFirst { it.contains(positionMs) }
-        if (insideIndex >= 0) {
-            return visible.getOrNull(insideIndex + 1)?.let { leadInTargetMs(it, leadInMs) }
-        }
-        return visible
-            .firstOrNull { leadInTargetMs(it, leadInMs) > positionMs }
-            ?.let { leadInTargetMs(it, leadInMs) }
-    }
-
-    fun previousHighlightTargetMs(
-        positionMs: Long,
-        durationMs: Long,
-        highlights: List<HighlightSegment>,
-        longAudioThresholdMs: Long = DEFAULT_LONG_AUDIO_THRESHOLD_MS,
-        leadInMs: Long = DEFAULT_LEAD_IN_MS,
-        rewindGraceMs: Long = DEFAULT_PREVIOUS_REWIND_GRACE_MS
-    ): Long? {
-        val visible = filterVisibleHighlights(durationMs, highlights, longAudioThresholdMs)
-        if (visible.isEmpty()) return null
-
-        val insideIndex = visible.indexOfFirst { it.contains(positionMs) }
-        if (insideIndex >= 0) {
-            val current = visible[insideIndex]
-            return if (positionMs > current.startMs + rewindGraceMs) {
-                leadInTargetMs(current, leadInMs)
-            } else {
-                visible.getOrNull(insideIndex - 1)?.let { leadInTargetMs(it, leadInMs) }
-            }
-        }
-        return visible
-            .lastOrNull { it.endMs < positionMs }
-            ?.let { leadInTargetMs(it, leadInMs) }
-    }
-
-    private fun leadInTargetMs(segment: HighlightSegment, leadInMs: Long): Long =
-        (segment.startMs - leadInMs.coerceAtLeast(0L)).coerceAtLeast(0L)
 
     fun scrubPositionMs(fraction: Double, durationMs: Long): Long {
         if (durationMs <= 0L || !fraction.isFinite()) return 0L
@@ -345,7 +295,5 @@ class HighlightTimelineController {
     companion object {
         const val DEFAULT_LONG_AUDIO_THRESHOLD_MINUTES = 15
         const val DEFAULT_LONG_AUDIO_THRESHOLD_MS = DEFAULT_LONG_AUDIO_THRESHOLD_MINUTES * 60_000L
-        const val DEFAULT_LEAD_IN_MS = 3_000L
-        const val DEFAULT_PREVIOUS_REWIND_GRACE_MS = 2_000L
     }
 }

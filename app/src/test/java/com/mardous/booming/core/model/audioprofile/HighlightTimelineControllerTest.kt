@@ -134,62 +134,6 @@ class HighlightTimelineControllerTest {
     }
 
     @Test
-    fun `nextHighlightTargetMs applies 3s Lead-in and advances from lead-in or active segment`() {
-        val durationMs = 1_200_000L // 20m
-        val highlights = listOf(
-            HighlightSegment(1, 60_000L, 120_000L, 0.8f, 0.7f),
-            HighlightSegment(2, 240_000L, 300_000L, 0.9f, 0.8f),
-            HighlightSegment(3, 600_000L, 660_000L, 0.95f, 0.85f)
-        )
-
-        assertEquals(57_000L, controller.nextHighlightTargetMs(0L, durationMs, highlights))
-        assertEquals(237_000L, controller.nextHighlightTargetMs(57_000L, durationMs, highlights))
-        assertEquals(237_000L, controller.nextHighlightTargetMs(58_500L, durationMs, highlights))
-        assertEquals(237_000L, controller.nextHighlightTargetMs(90_000L, durationMs, highlights))
-        assertEquals(597_000L, controller.nextHighlightTargetMs(250_000L, durationMs, highlights))
-        assertNull(controller.nextHighlightTargetMs(597_000L, durationMs, highlights))
-        assertNull(controller.nextHighlightTargetMs(620_000L, durationMs, highlights))
-        assertNull(controller.nextHighlightTargetMs(700_000L, durationMs, highlights))
-    }
-
-    @Test
-    fun `previousHighlightTargetMs rewinds current segment past 2s, jumps prior otherwise, and clamps Lead-in to 0ms`() {
-        val durationMs = 1_200_000L // 20m
-        val highlights = listOf(
-            HighlightSegment(1, 2_000L, 45_000L, 0.8f, 0.7f),
-            HighlightSegment(2, 120_000L, 180_000L, 0.9f, 0.8f),
-            HighlightSegment(3, 300_000L, 360_000L, 0.95f, 0.85f)
-        )
-
-        // Past startMs + 2s inside h2 -> rewind to h2 Lead-in
-        assertEquals(117_000L, controller.previousHighlightTargetMs(122_001L, durationMs, highlights))
-        // Within first 2s of h2 -> jump to h1 Lead-in (clamped to 0L)
-        assertEquals(0L, controller.previousHighlightTargetMs(122_000L, durationMs, highlights))
-        assertEquals(0L, controller.previousHighlightTargetMs(120_500L, durationMs, highlights))
-        // Inside h2 Lead-in -> jump to h1 Lead-in
-        assertEquals(0L, controller.previousHighlightTargetMs(117_500L, durationMs, highlights))
-        // Between h2 and h3 -> jump to h2 Lead-in
-        assertEquals(117_000L, controller.previousHighlightTargetMs(240_000L, durationMs, highlights))
-        // Past h3 -> jump to h3 Lead-in
-        assertEquals(297_000L, controller.previousHighlightTargetMs(400_000L, durationMs, highlights))
-        // Within first 2s of h1 -> no earlier segment
-        assertNull(controller.previousHighlightTargetMs(3_000L, durationMs, highlights))
-        assertNull(controller.previousHighlightTargetMs(500L, durationMs, highlights))
-    }
-
-    @Test
-    fun `highlight navigation returns null when below Long-Form Audio threshold`() {
-        val shortDurationMs = 600_000L // 10m < 15m default
-        val highlights = listOf(
-            HighlightSegment(1, 60_000L, 120_000L, 0.8f, 0.7f),
-            HighlightSegment(2, 240_000L, 300_000L, 0.9f, 0.8f)
-        )
-
-        assertNull(controller.nextHighlightTargetMs(0L, shortDurationMs, highlights))
-        assertNull(controller.previousHighlightTargetMs(350_000L, shortDurationMs, highlights))
-    }
-
-    @Test
     fun `scrubPositionMs maps Double fraction across 8-hour track and clamps invalid inputs`() {
         val eightHoursMs = 28_800_000L
 

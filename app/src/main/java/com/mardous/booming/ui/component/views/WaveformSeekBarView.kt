@@ -77,6 +77,8 @@ class WaveformSeekBarView @JvmOverloads constructor(
     private var interactionListener: InteractionListener? = null
 
     private var isScrubbing = false
+    val isActivelyScrubbing: Boolean
+        get() = isScrubbing
     private var isDraggingHorizontal = false
     private var hasTransferredToZoom = false
     private var downX = 0f
@@ -138,8 +140,8 @@ class WaveformSeekBarView @JvmOverloads constructor(
             return
         }
         this.durationMs = safeDuration
-        this.positionMs = safePosition
         if (!isScrubbing || forceUpdateDuringScrub) {
+            this.positionMs = safePosition
             if (forceUpdateDuringScrub) {
                 scrubPositionMs = safePosition
             }

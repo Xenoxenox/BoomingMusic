@@ -308,19 +308,6 @@ class MusicSlider @JvmOverloads constructor(
                 listener?.onProgressChanged(this@MusicSlider, intProgress, true)
                 listener?.onStopTrackingTouch(this@MusicSlider)
             }
-
-            override fun onHighlightJump(targetMs: Long) {
-                this@MusicSlider.positionMs = targetMs
-                val intProgress = targetMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-                val ext = listener as? ExtendedListener
-                if (ext != null) {
-                    ext.onHighlightJump(this@MusicSlider, targetMs)
-                    ext.onProgressChanged(this@MusicSlider, intProgress, true)
-                } else {
-                    listener?.onProgressChanged(this@MusicSlider, intProgress, true)
-                    listener?.onStopTrackingTouch(this@MusicSlider)
-                }
-            }
         })
     }
 
@@ -333,7 +320,6 @@ class MusicSlider @JvmOverloads constructor(
     interface ExtendedListener : Listener {
         fun onPreviewMillis(slider: MusicSlider, positionMs: Long, durationMs: Long) {}
         fun onSeekToMillis(slider: MusicSlider, positionMs: Long) {}
-        fun onHighlightJump(slider: MusicSlider, positionMs: Long) {}
     }
 
     private class ProgressViewState(
