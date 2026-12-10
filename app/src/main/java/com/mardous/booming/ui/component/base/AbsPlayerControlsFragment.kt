@@ -108,6 +108,7 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
     private var lastDisabledPlaybackControlsColor: Int = 0
 
     private var isShown = false
+    private var currentSongId: Long? = null
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
@@ -153,6 +154,10 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
         viewLifecycleOwner.launchAndRepeatWithViewLifecycle {
             combine(playerViewModel.currentSongFlow, playerViewModel.nextSongFlow)
             { currentSong, nextSong -> Pair(currentSong, nextSong) }.collect { (current, next) ->
+                if (currentSongId != null && currentSongId != current.id) {
+                    musicSlider?.dismissPopups()
+                }
+                currentSongId = current.id
                 onSongInfoChanged(current, next)
             }
         }
@@ -415,6 +420,7 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
 
     override fun onDestroyView() {
         super.onDestroyView()
+        currentSongId = null
         Preferences.unregisterOnSharedPreferenceChangeListener(this)
     }
 }

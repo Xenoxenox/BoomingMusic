@@ -3,6 +3,7 @@ package com.mardous.booming.ui.component.views
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import com.mardous.booming.core.model.audioprofile.AudioProfileState
 import kotlin.math.pow
 
 /**
@@ -131,3 +132,19 @@ internal class WaveformBarDrawer {
         return WaveformColorResolver.withAlpha(color, alpha * scale)
     }
 }
+
+internal fun resolveEffectiveDurationMs(
+    durationMs: Long,
+    audioProfileState: AudioProfileState
+): Long {
+    if (durationMs > 0L) return durationMs
+    return (audioProfileState as? AudioProfileState.Ready)?.profile?.durationMs?.coerceAtLeast(0L) ?: 0L
+}
+
+internal val AudioProfileState.songIdOrNull: Long?
+    get() = when (this) {
+        AudioProfileState.Idle -> null
+        is AudioProfileState.Loading -> songId
+        is AudioProfileState.Ready -> songId
+        is AudioProfileState.Unavailable -> songId
+    }
