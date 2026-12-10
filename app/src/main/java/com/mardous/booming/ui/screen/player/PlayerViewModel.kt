@@ -19,6 +19,10 @@ import androidx.media3.session.SessionResult
 import com.mardous.booming.core.model.PaletteColor
 import com.mardous.booming.core.model.action.QueueClearingBehavior
 import com.mardous.booming.core.model.action.SongClickBehavior
+import com.mardous.booming.core.model.audioprofile.AudioProfileState
+import com.mardous.booming.core.model.audioprofile.HighlightDetectionMode
+import com.mardous.booming.core.model.audioprofile.HighlightTimelineController
+import com.mardous.booming.core.model.audioprofile.SeekBarStyle
 import com.mardous.booming.core.model.player.MetadataField
 import com.mardous.booming.core.model.player.PlayerColorScheme
 import com.mardous.booming.core.model.player.PlayerColorSchemeMode
@@ -28,6 +32,8 @@ import com.mardous.booming.core.model.shuffle.ShuffleOperationState
 import com.mardous.booming.core.model.shuffle.SpecialShuffleMode
 import com.mardous.booming.core.sort.SongSortMode
 import com.mardous.booming.data.SongProvider
+import com.mardous.booming.data.local.audioprofile.AudioAnalysisRequest
+import com.mardous.booming.data.local.audioprofile.AudioProfileRepository
 import com.mardous.booming.data.local.room.PlaylistEntity
 import com.mardous.booming.data.mapper.toSongs
 import com.mardous.booming.data.model.Song
@@ -36,19 +42,28 @@ import com.mardous.booming.playback.Playback
 import com.mardous.booming.playback.ProgressObserver
 import com.mardous.booming.playback.QueueStateHolder
 import com.mardous.booming.playback.shuffle.ShuffleManager
+import com.mardous.booming.util.HIGHLIGHT_DETECTION_MODE
+import com.mardous.booming.util.LONG_AUDIO_THRESHOLD_MINUTES
 import com.mardous.booming.util.NOW_PLAYING_EXTRA_INFO
 import com.mardous.booming.util.Preferences
 import com.mardous.booming.util.REMEMBER_SHUFFLE_MODE
+import com.mardous.booming.util.SEEK_BAR_STYLE
+import com.mardous.booming.util.SQUIGGLY_SEEK_BAR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -67,7 +82,8 @@ private fun List<Song>.toMediaItems() = mapNotNull { songs ->
 class PlayerViewModel(
     private val preferences: SharedPreferences,
     private val repository: Repository,
-    queueStateHolder: QueueStateHolder
+    queueStateHolder: QueueStateHolder,
+    private val audioProfileRepository: AudioProfileRepository
 ) : ViewModel(), Player.Listener {
 
     private val progressObserver = ProgressObserver(intervalMs = 100)
@@ -131,13 +147,65 @@ class PlayerViewModel(
     val colorSchemeFlow = _colorScheme.asStateFlow()
     val colorScheme get() = colorSchemeFlow.value
 
+    private val _seekBarStyleFlow = MutableStateFlow(readSeekBarStyle())
+    val seekBarStyleFlow: StateFlow<SeekBarStyle> = _seekBarStyleFlow.asStateFlow()
+
+    private val _highlightDetectionModeFlow = MutableStateFlow(readHighlightDetectionMode())
+    val highlightDetectionModeFlow: StateFlow<HighlightDetectionMode> = _highlightDetectionModeFlow.asStateFlow()
+
+    private val _longAudioThresholdMsFlow = MutableStateFlow(readLongAudioThresholdMs())
+    val longAudioThresholdMsFlow: StateFlow<Long> = _longAudioThresholdMsFlow.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val audioProfileStateFlow: StateFlow<AudioProfileState> = buildAudioProfileStateFlow(
+        currentSongFlow = currentSongFlow,
+        seekBarStyleFlow = seekBarStyleFlow,
+        highlightDetectionModeFlow = highlightDetectionModeFlow,
+        audioProfileRepository = audioProfileRepository
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AudioProfileState.Idle
+    )
+
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            SEEK_BAR_STYLE,
+            SQUIGGLY_SEEK_BAR -> _seekBarStyleFlow.value = readSeekBarStyle()
+            HIGHLIGHT_DETECTION_MODE -> _highlightDetectionModeFlow.value = readHighlightDetectionMode()
+            LONG_AUDIO_THRESHOLD_MINUTES -> _longAudioThresholdMsFlow.value = readLongAudioThresholdMs()
+            null -> refreshAudioProfilePreferences()
+        }
+    }
+
     private val _shuffleOperationState = MutableStateFlow(ShuffleOperationState())
     val shuffleOperationState = _shuffleOperationState.asStateFlow()
 
     private val _stopAfterPosition = Channel<Pair<String?, Boolean>>(Channel.BUFFERED)
     val stopAfterPosition = _stopAfterPosition.receiveAsFlow()
 
+    init {
+        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+    }
+
+    fun refreshAudioProfilePreferences() {
+        _seekBarStyleFlow.value = readSeekBarStyle()
+        _highlightDetectionModeFlow.value = readHighlightDetectionMode()
+        _longAudioThresholdMsFlow.value = readLongAudioThresholdMs()
+    }
+
+    private fun readSeekBarStyle(): SeekBarStyle =
+        SeekBarStyle.resolve(preferences, SEEK_BAR_STYLE, SQUIGGLY_SEEK_BAR)
+
+    private fun readHighlightDetectionMode(): HighlightDetectionMode =
+        HighlightDetectionMode.fromPreferenceValue(preferences.getString(HIGHLIGHT_DETECTION_MODE, null))
+
+    private fun readLongAudioThresholdMs(): Long {
+        return Preferences.resolveLongAudioThresholdMinutes(preferences).coerceAtLeast(1) * 60_000L
+    }
+
     override fun onCleared() {
+        preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         progressObserver.stop()
     }
 
@@ -569,5 +637,29 @@ class PlayerViewModel(
 
     companion object {
         private const val TAG = "PlayerViewModel"
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        internal fun buildAudioProfileStateFlow(
+            currentSongFlow: Flow<Song>,
+            seekBarStyleFlow: Flow<SeekBarStyle>,
+            highlightDetectionModeFlow: Flow<HighlightDetectionMode>,
+            audioProfileRepository: AudioProfileRepository
+        ): Flow<AudioProfileState> {
+            return combine(
+                currentSongFlow.distinctUntilChangedBy { it.id },
+                seekBarStyleFlow,
+                highlightDetectionModeFlow
+            ) { song, seekBarStyle, detectionMode ->
+                Triple(song, seekBarStyle, detectionMode)
+            }.flatMapLatest { (song, seekBarStyle, detectionMode) ->
+                if (seekBarStyle != SeekBarStyle.Waveform || song == Song.emptySong || song.id < 0L) {
+                    flowOf(AudioProfileState.Idle)
+                } else {
+                    audioProfileRepository.observeProfile(
+                        AudioAnalysisRequest.fromSong(song, detectionMode)
+                    )
+                }
+            }
+        }
     }
 }

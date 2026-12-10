@@ -43,6 +43,7 @@ import com.mardous.booming.R
 import com.mardous.booming.extensions.isNightMode
 import com.mardous.booming.extensions.resolveColor
 import com.mardous.booming.ui.component.views.MorphicIconButton
+import com.mardous.booming.ui.component.views.WaveformSliderContainer
 import kotlin.math.abs
 
 val Int.isColorLight: Boolean
@@ -195,6 +196,10 @@ fun TextView.applyColor(color: Int) {
 fun MorphicIconButton.applyColor(color: Int) {
     backgroundTintList = color.toColorStateList()
     setIconTintColor(getPrimaryTextColor(context, color.isColorLight))
+}
+
+fun WaveformSliderContainer.applyColor(@ColorInt color: Int) {
+    setTintColor(color)
 }
 
 @SuppressLint("RestrictedApi")

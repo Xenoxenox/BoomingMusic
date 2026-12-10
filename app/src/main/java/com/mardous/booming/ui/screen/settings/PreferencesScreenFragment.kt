@@ -42,11 +42,13 @@ import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mardous.booming.BuildConfig
 import com.mardous.booming.R
+import com.mardous.booming.core.model.audioprofile.SeekBarStyle
 import com.mardous.booming.core.model.lyrics.LyricsViewSettings
 import com.mardous.booming.core.storage.StorageAccessManager
 import com.mardous.booming.core.storage.StoragePurpose
 import com.mardous.booming.core.storage.TreeGrant
 import com.mardous.booming.core.storage.isGranted
+import com.mardous.booming.data.local.audioprofile.AudioProfileRepository
 import com.mardous.booming.data.local.room.InclExclDao
 import com.mardous.booming.data.model.network.ScrobblingService
 import com.mardous.booming.extensions.hasApi37
@@ -82,6 +84,7 @@ import com.mardous.booming.util.ADD_EXTRA_CONTROLS
 import com.mardous.booming.util.AUTO_LANGUAGE
 import com.mardous.booming.util.BLACKLIST_ENABLED
 import com.mardous.booming.util.BLACK_THEME
+import com.mardous.booming.util.CLEAR_AUDIO_PROFILE_CACHE
 import com.mardous.booming.util.COVER_DOUBLE_TAP_ACTION
 import com.mardous.booming.util.COVER_LEFT_DOUBLE_TAP_ACTION
 import com.mardous.booming.util.COVER_LONG_PRESS_ACTION
@@ -89,12 +92,14 @@ import com.mardous.booming.util.COVER_RIGHT_DOUBLE_TAP_ACTION
 import com.mardous.booming.util.COVER_SINGLE_TAP_ACTION
 import com.mardous.booming.util.ENABLE_ROTATION_LOCK
 import com.mardous.booming.util.GENERAL_THEME
+import com.mardous.booming.util.HIGHLIGHT_DETECTION_MODE
 import com.mardous.booming.util.IGNORE_AUDIO_FOCUS
 import com.mardous.booming.util.IGNORE_MEDIA_STORE
 import com.mardous.booming.util.LANGUAGE_NAME
 import com.mardous.booming.util.LASTFM_LOGIN
 import com.mardous.booming.util.LIBRARY_CATEGORIES
 import com.mardous.booming.util.LISTENBRAINZ_LOGIN
+import com.mardous.booming.util.LONG_AUDIO_THRESHOLD_MINUTES
 import com.mardous.booming.util.MATERIAL_YOU
 import com.mardous.booming.util.MUSIC_FOLDERS
 import com.mardous.booming.util.NOW_PLAYING_EXTRA_INFO
@@ -103,6 +108,8 @@ import com.mardous.booming.util.ON_CLEAR_QUEUE_ACTION
 import com.mardous.booming.util.ON_SONG_CLICK_ACTION
 import com.mardous.booming.util.PREFERRED_IMAGE_SIZE
 import com.mardous.booming.util.Preferences
+import com.mardous.booming.util.SEEK_BAR_STYLE
+import com.mardous.booming.util.SQUIGGLY_SEEK_BAR
 import com.mardous.booming.util.TRASH_MUSIC_FILES
 import com.mardous.booming.util.USE_CUSTOM_FONT
 import com.mardous.booming.util.USE_FOLDER_ART
@@ -120,8 +127,40 @@ class AppearancePreferencesFragment : PreferenceScreenFragment() {
 }
 
 class NowPlayingPreferencesFragment : PreferenceScreenFragment() {
+    private val audioProfileRepository: AudioProfileRepository by inject()
+
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.preferences_screen_now_playing)
+        findPreference<ListPreference>(SEEK_BAR_STYLE)?.let { preference ->
+            if (preference.sharedPreferences?.contains(SEEK_BAR_STYLE) != true) {
+                preference.value = Preferences.seekBarStyle.preferenceValue
+            }
+        }
+        findPreference<Preference>(CLEAR_AUDIO_PROFILE_CACHE)?.setOnPreferenceClickListener {
+            viewLifecycleOwner.lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    audioProfileRepository.clearCache()
+                }
+                if (isAdded) {
+                    showToast(R.string.audio_profile_cache_cleared)
+                }
+            }
+            true
+        }
+        updateAudioHighlightPreferences()
+    }
+
+    override fun onSharedPreferenceChanged(preferences: SharedPreferences, key: String?) {
+        super.onSharedPreferenceChanged(preferences, key)
+        if (key == SEEK_BAR_STYLE || key == SQUIGGLY_SEEK_BAR || key == null) {
+            updateAudioHighlightPreferences()
+        }
+    }
+
+    private fun updateAudioHighlightPreferences() {
+        val isWaveform = Preferences.seekBarStyle == SeekBarStyle.Waveform
+        findPreference<Preference>(LONG_AUDIO_THRESHOLD_MINUTES)?.isEnabled = isWaveform
+        findPreference<Preference>(HIGHLIGHT_DETECTION_MODE)?.isEnabled = isWaveform
     }
 }
 

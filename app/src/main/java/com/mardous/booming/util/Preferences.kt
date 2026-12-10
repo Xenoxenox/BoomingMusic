@@ -31,6 +31,8 @@ import com.mardous.booming.core.model.action.FolderAction
 import com.mardous.booming.core.model.action.NowPlayingAction
 import com.mardous.booming.core.model.action.QueueClearingBehavior
 import com.mardous.booming.core.model.action.SongClickBehavior
+import com.mardous.booming.core.model.audioprofile.HighlightDetectionMode
+import com.mardous.booming.core.model.audioprofile.SeekBarStyle
 import com.mardous.booming.core.model.player.MetadataField
 import com.mardous.booming.core.model.player.PlayerColorSchemeMode
 import com.mardous.booming.core.model.player.PlayerTransition
@@ -178,8 +180,31 @@ object Preferences : KoinComponent {
     val adaptiveControls: Boolean
         get() = preferences.getBoolean(ADAPTIVE_CONTROLS, false)
 
+    var seekBarStyle: SeekBarStyle
+        get() = SeekBarStyle.resolve(preferences, SEEK_BAR_STYLE, SQUIGGLY_SEEK_BAR)
+        set(value) = preferences.edit { putString(SEEK_BAR_STYLE, value.preferenceValue) }
+
     val squigglySeekBar: Boolean
-        get() = preferences.getBoolean(SQUIGGLY_SEEK_BAR, false)
+        get() = seekBarStyle == SeekBarStyle.Squiggly
+
+    var longAudioThresholdMinutes: Int
+        get() = resolveLongAudioThresholdMinutes(preferences)
+        set(value) = preferences.edit { putString(LONG_AUDIO_THRESHOLD_MINUTES, value.toString()) }
+
+    fun resolveLongAudioThresholdMinutes(prefs: SharedPreferences): Int {
+        return runCatching {
+            prefs.getString(LONG_AUDIO_THRESHOLD_MINUTES, null)?.toIntOrNull()
+        }.getOrNull() ?: runCatching {
+            prefs.getInt(LONG_AUDIO_THRESHOLD_MINUTES, 15)
+        }.getOrDefault(15)
+    }
+
+    val longAudioThresholdMs: Long
+        get() = longAudioThresholdMinutes.coerceAtLeast(1) * 60_000L
+
+    var highlightDetectionMode: HighlightDetectionMode
+        get() = HighlightDetectionMode.fromPreferenceValue(preferences.nullString(HIGHLIGHT_DETECTION_MODE))
+        set(value) = preferences.edit { putString(HIGHLIGHT_DETECTION_MODE, value.preferenceValue) }
 
     val swipeDownToDismiss: Boolean
         get() = preferences.getBoolean(SWIPE_DOWN_TO_DISMISS, false)
@@ -556,6 +581,10 @@ const val OPEN_ON_PLAY = "open_on_play"
 const val ADD_EXTRA_CONTROLS = "add_extra_controls"
 const val ADAPTIVE_CONTROLS = "adaptive_controls"
 const val SQUIGGLY_SEEK_BAR = "squiggly_seek_bar"
+const val SEEK_BAR_STYLE = "seek_bar_style"
+const val LONG_AUDIO_THRESHOLD_MINUTES = "long_audio_threshold_minutes"
+const val HIGHLIGHT_DETECTION_MODE = "highlight_detection_mode"
+const val CLEAR_AUDIO_PROFILE_CACHE = "clear_audio_profile_cache"
 const val SWIPE_DOWN_TO_DISMISS = "swipe_down_to_dismiss"
 const val LYRICS_ON_COVER = "lyrics_on_cover"
 const val SWIPE_ON_COVER = "swipe_on_cover"

@@ -168,14 +168,15 @@
         app:title="@string/display_header"
         app:layout="@layout/preference_category_title">
 
-        <SwitchPreferenceCompat
+        <ListPreference
             app:icon="@drawable/ic_squiggly_seekbar_24dp"
-            app:title="@string/squiggly_seek_bar_title"
-            app:summary="@string/squiggly_seek_bar_summary"
-            app:defaultValue="false"
+            app:title="@string/seek_bar_style_title"
+            app:entries="@array/pref_seek_bar_style_entries"
+            app:entryValues="@array/pref_seek_bar_style_values"
+            app:useSimpleSummaryProvider="true"
+            app:defaultValue="standard"
             app:layout="@layout/list_item_view"
-            app:widgetLayout="@layout/preference_switch"
-            app:key="squiggly_seek_bar" />
+            app:key="seek_bar_style" />
 
         <SwitchPreferenceCompat
             app:iconSpaceReserved="true"
@@ -238,6 +239,40 @@
             app:dependency="display_extra_info"
             app:layout="@layout/list_item_view"
             app:key="now_playing_extra_info" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:title="@string/audio_highlights_header"
+        app:layout="@layout/preference_category_title">
+
+        <ListPreference
+            app:icon="@drawable/ic_timer_24dp"
+            app:title="@string/long_audio_threshold_title"
+            app:entries="@array/pref_long_audio_threshold_entries"
+            app:entryValues="@array/pref_long_audio_threshold_values"
+            app:useSimpleSummaryProvider="true"
+            app:defaultValue="15"
+            app:layout="@layout/list_item_view"
+            app:key="long_audio_threshold_minutes" />
+
+        <ListPreference
+            app:icon="@drawable/ic_tune_24dp"
+            app:title="@string/highlight_detection_mode_title"
+            app:entries="@array/pref_highlight_detection_mode_entries"
+            app:entryValues="@array/pref_highlight_detection_mode_values"
+            app:useSimpleSummaryProvider="true"
+            app:defaultValue="asmr_binaural"
+            app:layout="@layout/list_item_view"
+            app:key="highlight_detection_mode" />
+
+        <Preference
+            app:icon="@drawable/ic_delete_24dp"
+            app:title="@string/clear_audio_profile_cache_title"
+            app:summary="@string/clear_audio_profile_cache_summary"
+            app:persistent="false"
+            app:layout="@layout/list_item_view"
+            app:key="clear_audio_profile_cache" />
 
     </PreferenceCategory>
 

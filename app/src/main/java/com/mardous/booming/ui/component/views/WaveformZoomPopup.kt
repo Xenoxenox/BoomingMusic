@@ -1,0 +1,532 @@
+package com.mardous.booming.ui.component.views
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.PopupWindow
+import android.widget.Space
+import android.widget.TextView
+import androidx.core.graphics.drawable.toDrawable
+import com.mardous.booming.R
+import com.mardous.booming.core.model.audioprofile.AudioProfileState
+import com.mardous.booming.core.model.audioprofile.HighlightSegment
+import com.mardous.booming.core.model.audioprofile.HighlightTimelineController
+import com.mardous.booming.extensions.dp
+
+/**
+ * Full-width floating Zoom Strip HUD anchored directly above [MusicSlider] (ADR-0003).
+ * Renders a non-focusable, non-touchable read-only overlay driven by upward-drag gestures
+ * through [HighlightTimelineController]'s two-tier (`10m` <-> `2m`) gesture session API.
+ */
+class WaveformZoomPopup(
+    private val context: Context,
+    private val listener: Listener
+) {
+    interface Listener {
+        fun onZoomScrubPreview(positionMs: Long, durationMs: Long)
+        fun onZoomScrubEnd(positionMs: Long)
+        fun onZoomScrubCancel(restorePositionMs: Long)
+    }
+
+    private val controller = HighlightTimelineController()
+    private val anchorLocation = IntArray(2)
+
+    private var popupWindow: PopupWindow? = null
+    private var palette: WaveformColorPalette = WaveformColorResolver.resolve(
+        scheme = com.mardous.booming.core.model.player.PlayerColorScheme.Unspecified
+    )
+    private var audioProfileState: AudioProfileState = AudioProfileState.Idle
+    private var longAudioThresholdMs: Long = HighlightTimelineController.DEFAULT_LONG_AUDIO_THRESHOLD_MS
+    private var durationMs: Long = 0L
+    private var gestureSession: HighlightTimelineController.ZoomGestureSession? = null
+
+    private lateinit var cardRoot: LinearLayout
+    private lateinit var timestampView: TextView
+    private lateinit var segmentDetailView: TextView
+    private lateinit var zoomWaveformView: ZoomWaveformView
+    private lateinit var windowStartView: TextView
+    private lateinit var windowEndView: TextView
+    private val spanChips = LinkedHashMap<HighlightTimelineController.ZoomSpan, TextView>()
+
+    val isShowing: Boolean
+        get() = popupWindow?.isShowing == true
+
+    fun showAndBeginGesture(
+        anchor: View,
+        palette: WaveformColorPalette,
+        audioProfileState: AudioProfileState,
+        durationMs: Long,
+        longAudioThresholdMs: Long,
+        centerMs: Long,
+        preScrubPositionMs: Long,
+        initialRawX: Float,
+        upwardDp: Float
+    ): Boolean {
+        this.palette = palette
+        this.audioProfileState = audioProfileState
+        this.durationMs = durationMs.coerceAtLeast(0L)
+        this.longAudioThresholdMs = longAudioThresholdMs
+
+        val effectiveDuration = effectiveDurationMs()
+        val ready = audioProfileState as? AudioProfileState.Ready
+        val session = controller.tryEnterZoomSession(
+            upwardDp = upwardDp,
+            initialRawX = initialRawX,
+            currentPositionMs = centerMs,
+            preScrubPositionMs = preScrubPositionMs,
+            durationMs = effectiveDuration,
+            highlights = ready?.highlights.orEmpty(),
+            longAudioThresholdMs = longAudioThresholdMs
+        ) ?: return false
+
+        gestureSession = session
+        ensureContentView()
+        applyPalette()
+        refreshContent(session)
+
+        val screenWidth = context.resources.displayMetrics.widthPixels
+        val marginPx = POPUP_HORIZONTAL_MARGIN_DP.dp(context)
+        val popupWidth = (screenWidth - marginPx * 2).coerceAtLeast(200.dp(context))
+
+        cardRoot.measure(
+            View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val popupHeight = cardRoot.measuredHeight
+
+        anchor.getLocationInWindow(anchorLocation)
+        val x = marginPx
+        val y = (anchorLocation[1] - popupHeight - POPUP_ANCHOR_GAP_DP.dp(context))
+            .coerceAtLeast(POPUP_TOP_SAFE_MARGIN_DP.dp(context))
+
+        val window = popupWindow ?: PopupWindow(
+            cardRoot,
+            popupWidth,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            false
+        ).apply {
+            setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            isFocusable = false
+            isTouchable = false
+            isOutsideTouchable = false
+            elevation = 12.dp(context).toFloat()
+            setOnDismissListener {
+                gestureSession = null
+            }
+            popupWindow = this
+        }
+
+        window.width = popupWidth
+        window.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        window.isFocusable = false
+        window.isTouchable = false
+
+        if (window.isShowing) {
+            window.update(x, y, popupWidth, popupHeight)
+        } else {
+            window.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
+        }
+
+        listener.onZoomScrubPreview(session.positionMs, effectiveDuration)
+        return true
+    }
+
+    fun updateGesture(rawX: Float, upwardDp: Float) {
+        val session = gestureSession ?: return
+        if (!isShowing) return
+        val effectiveDuration = effectiveDurationMs()
+        val ready = audioProfileState as? AudioProfileState.Ready
+        val measuredWidth = zoomWaveformView.usableWidthPx()
+        val stripWidth = if (measuredWidth > 0f) {
+            measuredWidth
+        } else {
+            val horizontalInsetPx =
+                (POPUP_HORIZONTAL_MARGIN_DP * 2 + POPUP_CARD_HORIZONTAL_PADDING_DP * 2).dp(context)
+            (context.resources.displayMetrics.widthPixels - horizontalInsetPx).coerceAtLeast(1).toFloat()
+        }
+        val update = controller.updateZoomSession(
+            session = session,
+            rawX = rawX,
+            upwardDp = upwardDp,
+            stripWidthPx = stripWidth,
+            durationMs = effectiveDuration,
+            highlights = ready?.highlights.orEmpty(),
+            longAudioThresholdMs = longAudioThresholdMs
+        )
+        gestureSession = update.session
+        if (update.shouldTriggerHaptic) {
+            zoomWaveformView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        if (update.tierChanged) {
+            applyPalette()
+        }
+        refreshContent(update.session)
+        listener.onZoomScrubPreview(update.session.positionMs, effectiveDuration)
+    }
+
+    fun endGesture(): Boolean {
+        val session = gestureSession ?: return false
+        val committedMs = controller.finishZoomSession(session)
+        gestureSession = null
+        dismiss()
+        listener.onZoomScrubEnd(committedMs)
+        return true
+    }
+
+    fun cancelGesture(): Boolean {
+        val session = gestureSession ?: return false
+        val restoredMs = controller.cancelZoomSession(session)
+        gestureSession = null
+        dismiss()
+        listener.onZoomScrubCancel(restoredMs)
+        return true
+    }
+
+    fun updateState(
+        palette: WaveformColorPalette,
+        audioProfileState: AudioProfileState,
+        durationMs: Long,
+        longAudioThresholdMs: Long
+    ) {
+        this.palette = palette
+        this.audioProfileState = audioProfileState
+        this.durationMs = durationMs.coerceAtLeast(0L)
+        this.longAudioThresholdMs = longAudioThresholdMs
+        val session = gestureSession
+        if (isShowing && session != null) {
+            applyPalette()
+            refreshContent(session)
+        }
+    }
+
+    fun dismiss() {
+        gestureSession = null
+        popupWindow?.let {
+            if (it.isShowing) {
+                it.dismiss()
+            }
+        }
+    }
+
+    private fun ensureContentView() {
+        if (::cardRoot.isInitialized) return
+
+        val padH = POPUP_CARD_HORIZONTAL_PADDING_DP.dp(context)
+        val padV = 12.dp(context)
+        cardRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+            clipToPadding = false
+        }
+
+        // Header row: timestamp + highlight/window detail on left, read-only 10m / 2m pills on right
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val infoColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        timestampView = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            paint.isFakeBoldText = true
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+        }
+        segmentDetailView = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+        }
+        infoColumn.addView(timestampView)
+        infoColumn.addView(segmentDetailView)
+
+        val chipGroup = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val displaySpans = listOf(
+            HighlightTimelineController.ZoomSpan.TenMinutes,
+            HighlightTimelineController.ZoomSpan.TwoMinutes
+        )
+        for ((index, span) in displaySpans.withIndex()) {
+            val chip = TextView(context).apply {
+                text = span.label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                paint.isFakeBoldText = true
+                gravity = Gravity.CENTER
+                val chipHPad = 9.dp(context)
+                val chipVPad = 4.dp(context)
+                setPadding(chipHPad, chipVPad, chipHPad, chipVPad)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (index < displaySpans.lastIndex) {
+                        marginEnd = 4.dp(context)
+                    }
+                }
+            }
+            spanChips[span] = chip
+            chipGroup.addView(chip)
+        }
+
+        headerRow.addView(infoColumn)
+        headerRow.addView(chipGroup)
+        cardRoot.addView(headerRow)
+
+        // High-resolution zoomed waveform body
+        zoomWaveformView = ZoomWaveformView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ZOOM_WAVEFORM_HEIGHT_DP.dp(context)
+            ).apply {
+                topMargin = 10.dp(context)
+                bottomMargin = 6.dp(context)
+            }
+        }
+        cardRoot.addView(zoomWaveformView)
+
+        // Footer row: window start, spacer, window end
+        val footerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        windowStartView = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+        }
+        val footerSpacer = Space(context).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        windowEndView = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+        }
+
+        footerRow.addView(windowStartView)
+        footerRow.addView(footerSpacer)
+        footerRow.addView(windowEndView)
+        cardRoot.addView(footerRow)
+    }
+
+    private fun applyPalette() {
+        if (!::cardRoot.isInitialized) return
+        cardRoot.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 18.dp(context).toFloat()
+            setColor(palette.surfaceContainerColor)
+            setStroke(
+                1.dp(context),
+                WaveformColorResolver.withAlpha(palette.onSurfaceColor, 0.14f)
+            )
+        }
+        timestampView.setTextColor(palette.onSurfaceColor)
+        windowStartView.setTextColor(palette.onSurfaceVariantColor)
+        windowEndView.setTextColor(palette.onSurfaceVariantColor)
+
+        val visibleHighlights = currentVisibleHighlights()
+        val chipSelectedBg = if (visibleHighlights.isNotEmpty()) {
+            palette.highlightAccentColor
+        } else {
+            palette.emphasisColor
+        }
+        val chipSelectedText = if (WaveformColorResolver.relativeLuminance(chipSelectedBg) >= 0.35) {
+            0xFF141218.toInt()
+        } else {
+            0xFFFFFFFF.toInt()
+        }
+
+        val activeSpan = gestureSession?.span ?: HighlightTimelineController.ZoomSpan.TenMinutes
+        for ((span, chip) in spanChips) {
+            val isSelected = span == activeSpan
+            chip.setTextColor(if (isSelected) chipSelectedText else palette.onSurfaceColor)
+            chip.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 999f
+                if (isSelected) {
+                    setColor(chipSelectedBg)
+                } else {
+                    setColor(WaveformColorResolver.withAlpha(palette.onSurfaceColor, 0.08f))
+                }
+            }
+        }
+        zoomWaveformView.invalidate()
+    }
+
+    private fun refreshContent(session: HighlightTimelineController.ZoomGestureSession) {
+        if (!::cardRoot.isInitialized) return
+        val effectiveDuration = effectiveDurationMs()
+        val ready = audioProfileState as? AudioProfileState.Ready
+        val barCount = zoomWaveformView.resolvedBarCount()
+        val stripModel = controller.buildZoomStrip(
+            window = HighlightTimelineController.ZoomWindow(session.windowStartMs, session.windowEndMs),
+            positionMs = session.positionMs,
+            durationMs = effectiveDuration,
+            span = session.span,
+            profile = ready?.profile,
+            highlights = ready?.highlights.orEmpty(),
+            barCount = barCount,
+            longAudioThresholdMs = longAudioThresholdMs
+        )
+        zoomWaveformView.updateModel(
+            model = stripModel,
+            isPlaceholder = ready == null || ready.profile.rmsBuckets.isEmpty()
+        )
+
+        timestampView.text = controller.formatDuration(session.positionMs)
+        val activeHighlight = session.activeHighlight
+        if (activeHighlight != null) {
+            val label = context.getString(R.string.highlight_segment_label, activeHighlight.index)
+            val range = "${controller.formatDuration(activeHighlight.startMs)}–${controller.formatDuration(activeHighlight.endMs)}"
+            segmentDetailView.text = "$label · $range"
+            segmentDetailView.setTextColor(palette.highlightAccentColor)
+        } else {
+            val windowRange = "${controller.formatDuration(stripModel.windowStartMs)} – ${controller.formatDuration(stripModel.windowEndMs)}"
+            segmentDetailView.text = windowRange
+            segmentDetailView.setTextColor(palette.onSurfaceVariantColor)
+        }
+
+        windowStartView.text = controller.formatDuration(stripModel.windowStartMs)
+        windowEndView.text = controller.formatDuration(stripModel.windowEndMs)
+    }
+
+    private fun effectiveDurationMs(): Long =
+        resolveEffectiveDurationMs(durationMs, audioProfileState)
+
+    private fun currentVisibleHighlights(): List<HighlightSegment> {
+        val highlights = (audioProfileState as? AudioProfileState.Ready)?.highlights.orEmpty()
+        return controller.filterVisibleHighlights(effectiveDurationMs(), highlights, longAudioThresholdMs)
+    }
+
+    private inner class ZoomWaveformView(context: Context) : View(context) {
+        private val barDrawer = WaveformBarDrawer()
+        private val barWidthPx = ZOOM_BAR_WIDTH_DP.dp(context).toFloat().coerceAtLeast(2f)
+        private val minGapPx = ZOOM_MIN_GAP_DP.dp(context).toFloat().coerceAtLeast(1f)
+        private val minDotHeightPx = ZOOM_MIN_DOT_HEIGHT_DP.dp(context).toFloat().coerceAtLeast(barWidthPx)
+        private val maxBarHeightPx = ZOOM_MAX_BAR_HEIGHT_DP.dp(context).toFloat()
+        private val highlightCapBonusPx = 1.dp(context).toFloat()
+        private val playheadWidthPx = 2.dp(context).toFloat()
+        private val playheadRect = RectF()
+        private val playheadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+
+        private var currentModel: HighlightTimelineController.ZoomStripModel? = null
+        private var isPlaceholder = true
+
+        fun usableWidthPx(): Float = (width - paddingStart - paddingEnd).coerceAtLeast(0).toFloat()
+
+        fun resolvedBarCount(): Int {
+            val usable = usableWidthPx()
+            return if (usable > 0f) {
+                barDrawer.computeBarCount(
+                    usableWidthPx = usable,
+                    barWidthPx = barWidthPx,
+                    minGapPx = minGapPx,
+                    minCount = MIN_ZOOM_BARS,
+                    maxCount = MAX_ZOOM_BARS
+                )
+            } else {
+                DEFAULT_ZOOM_BARS
+            }
+        }
+
+        fun updateModel(model: HighlightTimelineController.ZoomStripModel, isPlaceholder: Boolean) {
+            this.currentModel = model
+            this.isPlaceholder = isPlaceholder
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            post {
+                val session = gestureSession
+                if (isShowing && session != null) {
+                    refreshContent(session)
+                }
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val model = currentModel ?: return
+            val usableWidth = usableWidthPx()
+            val usableHeight = (height - paddingTop - paddingBottom).toFloat()
+            if (usableWidth <= 0f || usableHeight <= 0f) return
+
+            val hasHighlights = currentVisibleHighlights().isNotEmpty()
+            val centerY = paddingTop + usableHeight * 0.5f
+
+            barDrawer.drawBars(
+                canvas = canvas,
+                startX = paddingStart.toFloat(),
+                usableWidthPx = usableWidth,
+                centerY = centerY,
+                maxAllowedHeightPx = (usableHeight - 6.dp(context)).coerceAtLeast(minDotHeightPx),
+                barCount = model.barCount,
+                barWidthPx = barWidthPx,
+                minDotHeightPx = minDotHeightPx,
+                maxBarHeightPx = maxBarHeightPx,
+                highlightCapBonusPx = highlightCapBonusPx,
+                barHeights = model.barHeights,
+                barHighlights = model.barHighlights,
+                hasHighlights = hasHighlights,
+                playedFraction = model.playheadFraction,
+                palette = palette,
+                isPlaceholder = isPlaceholder
+            )
+
+            // Crisp playhead marker across the zoomed window
+            val playheadX = paddingStart + usableWidth * model.playheadFraction.coerceIn(0.0, 1.0).toFloat()
+            val markerHalfHeight = (usableHeight * 0.44f).coerceAtLeast(minDotHeightPx)
+            playheadPaint.color = palette.onSurfaceColor
+            playheadRect.set(
+                playheadX - playheadWidthPx * 0.5f,
+                centerY - markerHalfHeight,
+                playheadX + playheadWidthPx * 0.5f,
+                centerY + markerHalfHeight
+            )
+            canvas.drawRoundRect(playheadRect, playheadWidthPx * 0.5f, playheadWidthPx * 0.5f, playheadPaint)
+        }
+    }
+
+    companion object {
+        private const val POPUP_HORIZONTAL_MARGIN_DP = 12
+        private const val POPUP_CARD_HORIZONTAL_PADDING_DP = 14
+        private const val POPUP_ANCHOR_GAP_DP = 8
+        private const val POPUP_TOP_SAFE_MARGIN_DP = 12
+        private const val ZOOM_WAVEFORM_HEIGHT_DP = 48
+        private const val ZOOM_BAR_WIDTH_DP = 2.2f
+        private const val ZOOM_MIN_GAP_DP = 1.4f
+        private const val ZOOM_MIN_DOT_HEIGHT_DP = 3f
+        private const val ZOOM_MAX_BAR_HEIGHT_DP = 36f
+        private const val MIN_ZOOM_BARS = 80
+        private const val DEFAULT_ZOOM_BARS = 88
+        private const val MAX_ZOOM_BARS = 96
+    }
+}

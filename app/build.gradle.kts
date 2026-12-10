@@ -70,11 +70,10 @@ sealed class Version(
         }
 }
 
-val currentVersion: Version = Version.Beta(
+val currentVersion: Version = Version.Stable(
     versionMajor = 1,
     versionMinor = 4,
-    versionPatch = 3,
-    versionBuild = 1
+    versionPatch = 3
 )
 val currentVersionCode = currentVersion.code
 
@@ -91,7 +90,7 @@ android {
         targetSdk = 36
 
         applicationId = namespace
-        versionCode = 1430101
+        versionCode = 1430300
         versionName = currentVersion.name
         check(versionCode == currentVersionCode)
     }
