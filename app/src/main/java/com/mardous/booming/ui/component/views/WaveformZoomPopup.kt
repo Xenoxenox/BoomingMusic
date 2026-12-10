@@ -35,7 +35,6 @@ class WaveformZoomPopup(
         fun onZoomScrubPreview(positionMs: Long, durationMs: Long)
         fun onZoomScrubEnd(positionMs: Long)
         fun onZoomScrubCancel(restorePositionMs: Long)
-        fun onZoomDismissed()
     }
 
     private val controller = HighlightTimelineController()
@@ -122,7 +121,6 @@ class WaveformZoomPopup(
             elevation = 12.dp(context).toFloat()
             setOnDismissListener {
                 gestureSession = null
-                listener.onZoomDismissed()
             }
             popupWindow = this
         }
@@ -147,9 +145,14 @@ class WaveformZoomPopup(
         if (!isShowing) return
         val effectiveDuration = effectiveDurationMs()
         val ready = audioProfileState as? AudioProfileState.Ready
-        val stripWidth = zoomWaveformView.usableWidthPx().coerceAtLeast(
-            (context.resources.displayMetrics.widthPixels - 56.dp(context)).toFloat()
-        )
+        val measuredWidth = zoomWaveformView.usableWidthPx()
+        val stripWidth = if (measuredWidth > 0f) {
+            measuredWidth
+        } else {
+            val horizontalInsetPx =
+                (POPUP_HORIZONTAL_MARGIN_DP * 2 + POPUP_CARD_HORIZONTAL_PADDING_DP * 2).dp(context)
+            (context.resources.displayMetrics.widthPixels - horizontalInsetPx).coerceAtLeast(1).toFloat()
+        }
         val update = controller.updateZoomSession(
             session = session,
             rawX = rawX,
@@ -217,7 +220,7 @@ class WaveformZoomPopup(
     private fun ensureContentView() {
         if (::cardRoot.isInitialized) return
 
-        val padH = 14.dp(context)
+        val padH = POPUP_CARD_HORIZONTAL_PADDING_DP.dp(context)
         val padV = 12.dp(context)
         cardRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -380,10 +383,8 @@ class WaveformZoomPopup(
         val effectiveDuration = effectiveDurationMs()
         val ready = audioProfileState as? AudioProfileState.Ready
         val barCount = zoomWaveformView.resolvedBarCount()
-        val windowCenterMs = (session.windowStartMs + session.windowEndMs) / 2L
-
         val stripModel = controller.buildZoomStrip(
-            centerMs = windowCenterMs,
+            window = HighlightTimelineController.ZoomWindow(session.windowStartMs, session.windowEndMs),
             positionMs = session.positionMs,
             durationMs = effectiveDuration,
             span = session.span,
@@ -414,10 +415,8 @@ class WaveformZoomPopup(
         windowEndView.text = controller.formatDuration(stripModel.windowEndMs)
     }
 
-    private fun effectiveDurationMs(): Long {
-        if (durationMs > 0L) return durationMs
-        return (audioProfileState as? AudioProfileState.Ready)?.profile?.durationMs?.coerceAtLeast(0L) ?: 0L
-    }
+    private fun effectiveDurationMs(): Long =
+        resolveEffectiveDurationMs(durationMs, audioProfileState)
 
     private fun currentVisibleHighlights(): List<HighlightSegment> {
         val highlights = (audioProfileState as? AudioProfileState.Ready)?.highlights.orEmpty()
@@ -518,6 +517,7 @@ class WaveformZoomPopup(
 
     companion object {
         private const val POPUP_HORIZONTAL_MARGIN_DP = 12
+        private const val POPUP_CARD_HORIZONTAL_PADDING_DP = 14
         private const val POPUP_ANCHOR_GAP_DP = 8
         private const val POPUP_TOP_SAFE_MARGIN_DP = 12
         private const val ZOOM_WAVEFORM_HEIGHT_DP = 48

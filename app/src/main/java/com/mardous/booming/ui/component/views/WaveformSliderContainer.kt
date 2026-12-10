@@ -45,6 +45,7 @@ class WaveformSliderContainer @JvmOverloads constructor(
     private var longAudioThresholdMs: Long = HighlightTimelineController.DEFAULT_LONG_AUDIO_THRESHOLD_MS
     private var durationMs: Long = 0L
     private var positionMs: Long = 0L
+    private var scrubStartPositionMs: Long = 0L
 
     @get:ColorInt
     val currentColor: Int
@@ -62,6 +63,7 @@ class WaveformSliderContainer @JvmOverloads constructor(
 
         waveformSeekBar.setInteractionListener(object : WaveformSeekBarView.InteractionListener {
             override fun onScrubStart(positionMs: Long) {
+                scrubStartPositionMs = positionMs
                 listener?.onScrubStart(positionMs)
             }
 
@@ -85,8 +87,8 @@ class WaveformSliderContainer @JvmOverloads constructor(
                 preScrubPositionMs: Long,
                 initialRawX: Float,
                 upwardDp: Float
-            ) {
-                openZoomPopup(
+            ): Boolean {
+                return openZoomPopup(
                     centerMs = centerMs,
                     preScrubPositionMs = preScrubPositionMs,
                     initialRawX = initialRawX,
@@ -106,7 +108,11 @@ class WaveformSliderContainer @JvmOverloads constructor(
 
             override fun onZoomDragCancel() {
                 if (zoomPopup?.cancelGesture() != true) {
-                    listener?.onScrubCancel(effectivePositionMs())
+                    val dur = effectiveDurationMs()
+                    val restoreMs = if (dur > 0L) scrubStartPositionMs.coerceIn(0L, dur) else 0L
+                    this@WaveformSliderContainer.positionMs = restoreMs
+                    waveformSeekBar.setProgressMillis(restoreMs, dur, forceUpdateDuringScrub = true)
+                    listener?.onScrubCancel(restoreMs)
                 }
             }
         })
@@ -138,6 +144,11 @@ class WaveformSliderContainer @JvmOverloads constructor(
         state: AudioProfileState,
         longAudioThresholdMs: Long = HighlightTimelineController.DEFAULT_LONG_AUDIO_THRESHOLD_MS
     ) {
+        val previousSongId = this.audioProfileState.songIdOrNull
+        val nextSongId = state.songIdOrNull
+        if (previousSongId != null && nextSongId != previousSongId) {
+            dismissPopups()
+        }
         this.audioProfileState = state
         this.longAudioThresholdMs = longAudioThresholdMs
         waveformSeekBar.setAudioProfileState(state, longAudioThresholdMs)
@@ -156,6 +167,7 @@ class WaveformSliderContainer @JvmOverloads constructor(
     }
 
     fun dismissPopups() {
+        waveformSeekBar.cancelActiveScrub()
         zoomPopup?.dismiss()
     }
 
@@ -188,8 +200,8 @@ class WaveformSliderContainer @JvmOverloads constructor(
         preScrubPositionMs: Long,
         initialRawX: Float,
         upwardDp: Float
-    ) {
-        if (!isAttachedToWindow || windowToken == null) return
+    ): Boolean {
+        if (!isAttachedToWindow || windowToken == null) return false
         val anchor = zoomAnchorView ?: this
         val popup = zoomPopup ?: WaveformZoomPopup(context, object : WaveformZoomPopup.Listener {
             override fun onZoomScrubPreview(positionMs: Long, durationMs: Long) {
@@ -209,11 +221,9 @@ class WaveformSliderContainer @JvmOverloads constructor(
                 waveformSeekBar.setProgressMillis(restorePositionMs, effectiveDurationMs(), forceUpdateDuringScrub = true)
                 listener?.onScrubCancel(restorePositionMs)
             }
-
-            override fun onZoomDismissed() {}
         }).also { zoomPopup = it }
 
-        popup.showAndBeginGesture(
+        return popup.showAndBeginGesture(
             anchor = anchor,
             palette = palette,
             audioProfileState = audioProfileState,
@@ -237,10 +247,8 @@ class WaveformSliderContainer @JvmOverloads constructor(
         )
     }
 
-    private fun effectiveDurationMs(): Long {
-        if (durationMs > 0L) return durationMs
-        return (audioProfileState as? AudioProfileState.Ready)?.profile?.durationMs?.coerceAtLeast(0L) ?: 0L
-    }
+    private fun effectiveDurationMs(): Long =
+        resolveEffectiveDurationMs(durationMs, audioProfileState)
 
     private fun effectivePositionMs(): Long {
         val dur = effectiveDurationMs()

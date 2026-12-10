@@ -632,4 +632,54 @@ class HighlightTimelineControllerTest {
         assertEquals(45_000L, fineNearStart.session.positionMs)
         assertEquals(45_000.0 / 120_000.0, fineNearStart.session.anchorFraction, 1e-9)
     }
+
+    @Test
+    fun `buildZoomStrip over explicit ZoomWindow stays 1-to-1 with session window even if duration ticks mid-gesture`() {
+        val initialDurationMs = 1_200_000L // 20m
+        val tickedDurationMs = 1_230_000L // VBR duration ticks +30s mid-gesture
+        val buckets = FloatArray(123) { index ->
+            // 10s buckets; mark [600_000, 700_000) -> buckets 60..69 high energy
+            if (index in 60 until 70) 0.9f else 0.25f
+        }
+        val profile = EnergyProfile(
+            durationMs = initialDurationMs,
+            bucketDurationMs = 10_000L,
+            rmsBuckets = buckets,
+            isRefined = true
+        )
+        val highlights = listOf(
+            HighlightSegment(1, 600_000L, 700_000L, 0.9f, 0.8f)
+        )
+
+        // Edge-clamped 10m session near end of 20m track -> [600_000, 1_200_000]
+        val session = controller.tryEnterZoomSession(
+            upwardDp = 40f,
+            initialRawX = 500f,
+            currentPositionMs = 1_050_000L,
+            preScrubPositionMs = 300_000L,
+            durationMs = initialDurationMs,
+            highlights = highlights
+        )!!
+        assertEquals(600_000L, session.windowStartMs)
+        assertEquals(1_200_000L, session.windowEndMs)
+
+        // Rendering with explicit ZoomWindow keeps [600_000, 1_200_000] exact even when durationMs ticks
+        val strip = controller.buildZoomStrip(
+            window = HighlightTimelineController.ZoomWindow(session.windowStartMs, session.windowEndMs),
+            positionMs = session.positionMs,
+            durationMs = tickedDurationMs,
+            span = session.span,
+            profile = profile,
+            highlights = highlights,
+            barCount = 6
+        )
+
+        assertEquals(600_000L, strip.windowStartMs)
+        assertEquals(1_200_000L, strip.windowEndMs)
+        assertEquals(0.75, strip.playheadFraction, 1e-9)
+        assertTrue(strip.barHighlights[0]) // [600_000, 700_000)
+        assertFalse(strip.barHighlights[1])
+        assertEquals(0.9f, strip.barHeights[0], 1e-6f)
+        assertEquals(0.25f, strip.barHeights[1], 1e-6f)
+    }
 }

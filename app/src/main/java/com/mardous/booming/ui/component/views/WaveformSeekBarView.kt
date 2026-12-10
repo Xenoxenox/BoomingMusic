@@ -44,7 +44,12 @@ class WaveformSeekBarView @JvmOverloads constructor(
         fun onScrubPreview(positionMs: Long, durationMs: Long)
         fun onScrubEnd(positionMs: Long)
         fun onScrubCancel(restorePositionMs: Long)
-        fun onRequestZoomStrip(centerMs: Long, preScrubPositionMs: Long, initialRawX: Float, upwardDp: Float)
+        fun onRequestZoomStrip(
+            centerMs: Long,
+            preScrubPositionMs: Long,
+            initialRawX: Float,
+            upwardDp: Float
+        ): Boolean
         fun onZoomDragMove(rawX: Float, upwardDp: Float)
         fun onZoomDragEnd()
         fun onZoomDragCancel()
@@ -176,8 +181,31 @@ class WaveformSeekBarView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         stopLoadingAnimation()
-        dismissTooltip()
+        cancelActiveScrub()
         super.onDetachedFromWindow()
+    }
+
+    /**
+     * Cancels any active scrub or zoom drag session cleanly, restoring the pre-scrub position
+     * without emitting a seek commit.
+     */
+    fun cancelActiveScrub() {
+        dismissTooltip()
+        if (!isScrubbing) return
+        isScrubbing = false
+        isDraggingHorizontal = false
+        lastScrubHighlight = null
+
+        if (hasTransferredToZoom) {
+            hasTransferredToZoom = false
+            interactionListener?.onZoomDragCancel()
+        } else {
+            positionMs = preScrubPositionMs
+            rebuildTimeline()
+            invalidate()
+            interactionListener?.onScrubCancel(preScrubPositionMs)
+        }
+        parent?.requestDisallowInterceptTouchEvent(false)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -249,25 +277,28 @@ class WaveformSeekBarView @JvmOverloads constructor(
                     return true
                 }
 
-                if (controller.isLongFormAudio(currentEffectiveDurationMs(), longAudioThresholdMs) &&
-                    upwardDp >= HighlightTimelineController.ZOOM_ENTRY_UPWARD_DP
-                ) {
-                    triggerZoomTransfer(event.rawX, upwardDp)
-                    return true
-                }
-
                 if (!isDraggingHorizontal && kotlin.math.abs(event.x - downX) > touchSlop) {
                     isDraggingHorizontal = true
                 }
 
                 val fraction = xToFraction(event.x)
                 val scrubState = evaluateScrub(fraction, previousHighlight = lastScrubHighlight)
-                if (scrubState.shouldTriggerHaptic) {
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
                 lastScrubHighlight = scrubState.activeHighlight
                 scrubPositionMs = scrubState.positionMs
                 positionMs = scrubState.positionMs
+
+                if (controller.isLongFormAudio(currentEffectiveDurationMs(), longAudioThresholdMs) &&
+                    upwardDp >= HighlightTimelineController.ZOOM_ENTRY_UPWARD_DP &&
+                    triggerZoomTransfer(event.rawX, upwardDp)
+                ) {
+                    rebuildTimeline(positionOverrideMs = scrubState.positionMs)
+                    invalidate()
+                    return true
+                }
+
+                if (scrubState.shouldTriggerHaptic) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
 
                 rebuildTimeline(positionOverrideMs = scrubState.positionMs)
                 showOrUpdateTooltip(event.x, scrubState)
@@ -284,11 +315,13 @@ class WaveformSeekBarView @JvmOverloads constructor(
 
                 if (hasTransferredToZoom) {
                     hasTransferredToZoom = false
+                    isDraggingHorizontal = false
                     interactionListener?.onZoomDragEnd()
                 } else {
                     if (!isDraggingHorizontal) {
                         performClick()
                     }
+                    isDraggingHorizontal = false
                     positionMs = scrubPositionMs
                     rebuildTimeline()
                     invalidate()
@@ -299,21 +332,11 @@ class WaveformSeekBarView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                dismissTooltip()
-                if (!isScrubbing) return false
-                isScrubbing = false
-                lastScrubHighlight = null
-
-                if (hasTransferredToZoom) {
-                    hasTransferredToZoom = false
-                    interactionListener?.onZoomDragCancel()
-                } else {
-                    positionMs = preScrubPositionMs
-                    rebuildTimeline()
-                    invalidate()
-                    interactionListener?.onScrubCancel(preScrubPositionMs)
+                if (!isScrubbing) {
+                    dismissTooltip()
+                    return false
                 }
-                parent?.requestDisallowInterceptTouchEvent(false)
+                cancelActiveScrub()
                 return true
             }
         }
@@ -324,17 +347,19 @@ class WaveformSeekBarView @JvmOverloads constructor(
         return super.performClick()
     }
 
-    private fun triggerZoomTransfer(rawX: Float, upwardDp: Float) {
-        if (hasTransferredToZoom) return
-        hasTransferredToZoom = true
-        dismissTooltip()
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        interactionListener?.onRequestZoomStrip(
+    private fun triggerZoomTransfer(rawX: Float, upwardDp: Float): Boolean {
+        if (hasTransferredToZoom) return true
+        val opened = interactionListener?.onRequestZoomStrip(
             centerMs = scrubPositionMs,
             preScrubPositionMs = preScrubPositionMs,
             initialRawX = rawX,
             upwardDp = upwardDp
-        )
+        ) == true
+        if (!opened) return false
+        hasTransferredToZoom = true
+        dismissTooltip()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        return true
     }
 
     private fun evaluateScrub(
@@ -360,10 +385,8 @@ class WaveformSeekBarView @JvmOverloads constructor(
         return ((x - paddingStart) / usableWidth.toFloat()).toDouble().coerceIn(0.0, 1.0)
     }
 
-    private fun currentEffectiveDurationMs(): Long {
-        if (durationMs > 0L) return durationMs
-        return (audioProfileState as? AudioProfileState.Ready)?.profile?.durationMs?.coerceAtLeast(0L) ?: 0L
-    }
+    private fun currentEffectiveDurationMs(): Long =
+        resolveEffectiveDurationMs(durationMs, audioProfileState)
 
     private fun currentEffectivePositionMs(): Long {
         val dur = currentEffectiveDurationMs()

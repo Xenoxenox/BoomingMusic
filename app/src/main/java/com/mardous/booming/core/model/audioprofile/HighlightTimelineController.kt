@@ -222,26 +222,47 @@ class HighlightTimelineController {
         highlights: List<HighlightSegment>,
         barCount: Int,
         longAudioThresholdMs: Long = DEFAULT_LONG_AUDIO_THRESHOLD_MS
+    ): ZoomStripModel = buildZoomStrip(
+        window = computeZoomWindow(centerMs, durationMs, span),
+        positionMs = positionMs,
+        durationMs = durationMs,
+        span = span,
+        profile = profile,
+        highlights = highlights,
+        barCount = barCount,
+        longAudioThresholdMs = longAudioThresholdMs
+    )
+
+    fun buildZoomStrip(
+        window: ZoomWindow,
+        positionMs: Long,
+        durationMs: Long,
+        span: ZoomSpan,
+        profile: EnergyProfile?,
+        highlights: List<HighlightSegment>,
+        barCount: Int,
+        longAudioThresholdMs: Long = DEFAULT_LONG_AUDIO_THRESHOLD_MS
     ): ZoomStripModel {
         val safeBarCount = barCount.coerceAtLeast(0)
-        val window = computeZoomWindow(centerMs, durationMs, span)
+        val clampedStart = window.startMs.coerceAtLeast(0L)
+        val clampedEnd = window.endMs.coerceAtLeast(clampedStart)
         val visibleHighlights = filterVisibleHighlights(durationMs, highlights, longAudioThresholdMs)
-        val rawBars = if (profile != null && window.endMs > window.startMs && safeBarCount > 0) {
-            profile.sampleBars(window.startMs, window.endMs, safeBarCount)
+        val rawBars = if (profile != null && clampedEnd > clampedStart && safeBarCount > 0) {
+            profile.sampleBars(clampedStart, clampedEnd, safeBarCount)
         } else {
             FloatArray(safeBarCount)
         }
         val barHeights = normalizeBars(rawBars)
         val barHighlights = computeBarHighlights(
-            windowStartMs = window.startMs,
-            windowEndMs = window.endMs,
+            windowStartMs = clampedStart,
+            windowEndMs = clampedEnd,
             barCount = safeBarCount,
             visibleHighlights = visibleHighlights
         )
-        val playheadFraction = fractionInWindow(positionMs, window.startMs, window.endMs)
+        val playheadFraction = fractionInWindow(positionMs, clampedStart, clampedEnd)
         return ZoomStripModel(
-            windowStartMs = window.startMs,
-            windowEndMs = window.endMs,
+            windowStartMs = clampedStart,
+            windowEndMs = clampedEnd,
             span = span,
             barCount = safeBarCount,
             barHeights = barHeights,
