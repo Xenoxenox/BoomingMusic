@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.Space
 import android.widget.TextView
 import androidx.core.graphics.drawable.toDrawable
 import com.mardous.booming.R
@@ -40,7 +41,6 @@ class WaveformZoomPopup(
         fun onZoomScrubPreview(positionMs: Long, durationMs: Long)
         fun onZoomScrubEnd(positionMs: Long)
         fun onZoomScrubCancel(restorePositionMs: Long)
-        fun onZoomHighlightJump(targetMs: Long)
         fun onZoomDismissed()
     }
 
@@ -71,9 +71,6 @@ class WaveformZoomPopup(
     private lateinit var zoomWaveformView: ZoomWaveformView
     private lateinit var windowStartView: TextView
     private lateinit var windowEndView: TextView
-    private lateinit var navHopRow: LinearLayout
-    private lateinit var prevHighlightButton: ImageButton
-    private lateinit var nextHighlightButton: ImageButton
     private val spanChips = LinkedHashMap<HighlightTimelineController.ZoomSpan, TextView>()
 
     val isShowing: Boolean
@@ -323,7 +320,7 @@ class WaveformZoomPopup(
         }
         cardRoot.addView(zoomWaveformView)
 
-        // Footer row: window start, quick prev/next highlight hops, window end
+        // Footer row: window start, spacer, window end
         val footerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -338,46 +335,17 @@ class WaveformZoomPopup(
             fontFeatureSettings = "tnum"
             maxLines = 1
         }
+        val footerSpacer = Space(context).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
         windowEndView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             fontFeatureSettings = "tnum"
             maxLines = 1
         }
 
-        navHopRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-
-        prevHighlightButton = ImageButton(context).apply {
-            setImageResource(R.drawable.ic_arrow_forward_24dp)
-            rotation = 180f
-            contentDescription = context.getString(R.string.previous_highlight_segment)
-            background = createBorderlessRipple()
-            val w = 32.dp(context)
-            val h = 24.dp(context)
-            layoutParams = LinearLayout.LayoutParams(w, h)
-            setPadding(6.dp(context), 2.dp(context), 6.dp(context), 2.dp(context))
-            setOnClickListener { jumpToHighlight(next = false) }
-        }
-        nextHighlightButton = ImageButton(context).apply {
-            setImageResource(R.drawable.ic_arrow_forward_24dp)
-            contentDescription = context.getString(R.string.next_highlight_segment)
-            background = createBorderlessRipple()
-            val w = 32.dp(context)
-            val h = 24.dp(context)
-            layoutParams = LinearLayout.LayoutParams(w, h).apply {
-                marginStart = 8.dp(context)
-            }
-            setPadding(6.dp(context), 2.dp(context), 6.dp(context), 2.dp(context))
-            setOnClickListener { jumpToHighlight(next = true) }
-        }
-        navHopRow.addView(prevHighlightButton)
-        navHopRow.addView(nextHighlightButton)
-
         footerRow.addView(windowStartView)
-        footerRow.addView(navHopRow)
+        footerRow.addView(footerSpacer)
         footerRow.addView(windowEndView)
         cardRoot.addView(footerRow)
     }
@@ -405,8 +373,6 @@ class WaveformZoomPopup(
         closeButton.setColorFilter(palette.onSurfaceColor)
         windowStartView.setTextColor(palette.onSurfaceVariantColor)
         windowEndView.setTextColor(palette.onSurfaceVariantColor)
-        prevHighlightButton.setColorFilter(palette.onSurfaceColor)
-        nextHighlightButton.setColorFilter(palette.onSurfaceColor)
 
         val visibleHighlights = currentVisibleHighlights()
         val chipSelectedBg = if (visibleHighlights.isNotEmpty()) {
@@ -479,53 +445,6 @@ class WaveformZoomPopup(
 
         windowStartView.text = controller.formatDuration(stripModel.windowStartMs)
         windowEndView.text = controller.formatDuration(stripModel.windowEndMs)
-
-        val visibleHighlights = currentVisibleHighlights()
-        val showHops = visibleHighlights.isNotEmpty()
-        navHopRow.visibility = if (showHops) View.VISIBLE else View.INVISIBLE
-        if (showHops) {
-            val hasPrev = controller.previousHighlightTargetMs(
-                positionMs = positionMs,
-                durationMs = effectiveDuration,
-                highlights = visibleHighlights,
-                longAudioThresholdMs = longAudioThresholdMs
-            ) != null
-            val hasNext = controller.nextHighlightTargetMs(
-                positionMs = positionMs,
-                durationMs = effectiveDuration,
-                highlights = visibleHighlights,
-                longAudioThresholdMs = longAudioThresholdMs
-            ) != null
-            prevHighlightButton.isEnabled = hasPrev
-            prevHighlightButton.alpha = if (hasPrev) 1f else 0.32f
-            nextHighlightButton.isEnabled = hasNext
-            nextHighlightButton.alpha = if (hasNext) 1f else 0.32f
-        }
-    }
-
-    private fun jumpToHighlight(next: Boolean) {
-        val effectiveDuration = effectiveDurationMs()
-        val highlights = (audioProfileState as? AudioProfileState.Ready)?.highlights.orEmpty()
-        val targetMs = if (next) {
-            controller.nextHighlightTargetMs(
-                positionMs = positionMs,
-                durationMs = effectiveDuration,
-                highlights = highlights,
-                longAudioThresholdMs = longAudioThresholdMs
-            )
-        } else {
-            controller.previousHighlightTargetMs(
-                positionMs = positionMs,
-                durationMs = effectiveDuration,
-                highlights = highlights,
-                longAudioThresholdMs = longAudioThresholdMs
-            )
-        } ?: return
-
-        positionMs = targetMs
-        windowCenterMs = targetMs
-        refreshContent(recenterIfOutOfBounds = false)
-        listener.onZoomHighlightJump(targetMs)
     }
 
     private fun handleScrubPositionChanged(newPosMs: Long, isExternal: Boolean) {

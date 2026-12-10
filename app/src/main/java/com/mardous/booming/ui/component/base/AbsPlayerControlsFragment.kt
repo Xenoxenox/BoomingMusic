@@ -265,7 +265,7 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
         musicSlider?.animateSquigglyProgress = playerViewModel.isPlaying
         musicSlider?.setListener(object : MusicSlider.ExtendedListener {
             override fun onProgressChanged(slider: MusicSlider, progress: Int, fromUser: Boolean) {
-                // Handled with Long precision in onPreviewMillis and onHighlightJump
+                // Handled with Long precision in onPreviewMillis and onSeekToMillis
             }
 
             override fun onPreviewMillis(slider: MusicSlider, positionMs: Long, durationMs: Long) {
@@ -277,11 +277,6 @@ abstract class AbsPlayerControlsFragment(@LayoutRes layoutRes: Int) : Fragment(l
             override fun onStopTrackingTouch(slider: MusicSlider) {}
 
             override fun onSeekToMillis(slider: MusicSlider, positionMs: Long) {
-                playerViewModel.seekTo(positionMs)
-            }
-
-            override fun onHighlightJump(slider: MusicSlider, positionMs: Long) {
-                updateTimestamps(positionMs, resolveTotalDurationMs(0L))
                 playerViewModel.seekTo(positionMs)
             }
         })
