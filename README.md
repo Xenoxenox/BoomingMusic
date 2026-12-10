@@ -24,6 +24,7 @@
 
 ## 🗂️ Table of Contents
 
+- [🌊 v1.4.3 Release Highlights](#-v143-release-highlights)
 - [✨ Key Features](#-key-features)
 - [📸 Screenshots](#-screenshots)
 - [🧩 Roadmap](#-roadmap)
@@ -33,7 +34,31 @@
 - [🙌 Credits](#-credits)
 - [⚖️ License](#-license)
 
+## 🌊 v1.4.3 Release Highlights
+
+Booming Music **v1.4.3** brings **Long-Form Audio Energy Profile Visualization** and **Upward-Drag Precision Scrubbing** for 4–5+ hour recordings (ASMR streams, podcasts, audiobooks):
+
+- **Single-Row Energy Profile Seekbar** (`Standard` / `Squiggly` / `Waveform`) – Symmetric rounded-bar energy waveform integrated into `MusicSlider` across all 7 Now Playing styles with automatic theme contrast adaptation; short music tracks stay clean and MiniPlayer keeps a linear progress bar.
+- **Automatic Highlight Segment Detection** – For **Long-Form Audio** (default threshold `≥ 15 min`, configurable), scores sustained **ASMR Binaural** triggers (`|L - R|` channel asymmetry + high-frequency texture + RMS loudness, with `< 30 s` transient spike suppression and `≤ 25 s` gap merging) or **General Loudness**, highlighted directly on the waveform and scrub tooltip (`H:MM:SS · 高能 #N`) with boundary haptic ticks.
+- **Two-Stage Non-Blocking Analysis & LRU Cache** – Instant playback with background Stage 1 coarse sampling and Stage 2 dense refinement (with streaming fallback for unseekable formats), cached up to 50 MB by file fingerprint in `noBackupFilesDir/audio_profiles/`.
+- **Gesture-Only Two-Tier Zoom Strip (`10m ↔ 2m`)** – Zero extra buttons on the player UI. Drag upward (`≥ 36 dp`) while scrubbing **Long-Form Audio** to reveal a read-only `10m` local waveform window; drag higher (`≥ 96 dp`) to switch smoothly into second-level `2m` precision (`< 76 dp` hysteresis return), then release to commit and auto-dismiss.
+
+> **v1.4.3 更新亮点（长音频声能轮廓与手势微调）**  
+> 专为 4–5 小时以上长音频设计的单行对称声能进度条，全面适配全部 7 套播放皮肤与动态取色；自动识别 ASMR 双声道 / 通用响度高能区段并在拖动时提供边界震动与 `H:MM:SS · 高能 #N` 极简提示；**按住长音频波形上滑（`≥ 36dp`）**即可展开只读 `10m` 局部放大视图，继续上滑（`≥ 96dp`）无跳变切入 `2m` 秒级精调，松手即精准定位并自动收起。
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="33%"><img src="assets/screenshots/Waveform_Highlights.jpg" alt="Waveform Highlights & Tooltip" width="220"/><br/><sub><b>Single-Row Energy Profile</b><br/>Highlight segments &amp; minimal scrub tooltip</sub></td>
+<td align="center" width="33%"><img src="assets/screenshots/Waveform_Zoom_10m.jpg" alt="Upward-Drag 10m Zoom Strip" width="220"/><br/><sub><b>Upward-Drag 10m Zoom Strip</b><br/>Drag up (&ge; 36 dp) for local highlight overview</sub></td>
+<td align="center" width="33%"><img src="assets/screenshots/Waveform_Zoom_2m.jpg" alt="Higher-Drag 2m Precision Tier" width="220"/><br/><sub><b>Two-Tier 2m Precision Scrub</b><br/>Drag higher (&ge; 96 dp) &amp; release to auto-dismiss</sub></td>
+</tr>
+</table>
+</div>
+
 ## ✨ Key Features
+
+- 🌊 **Energy Profile & Long-Form Highlights** – Symmetric waveform seekbar, binaural ASMR highlight detection, and upward-drag `10m`/`2m` fine scrubbing for multi-hour recordings.
 
 - 🎼 **Automatic Lyrics Download & Editing** – Automatically fetch, sync, and edit lyrics with ease.
 - 💬 **Word-by-Word Synced Lyrics** – Enjoy immersive real-time lyric playback with word-level timing.
