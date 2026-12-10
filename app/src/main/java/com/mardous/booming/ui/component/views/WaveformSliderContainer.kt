@@ -80,20 +80,34 @@ class WaveformSliderContainer @JvmOverloads constructor(
                 listener?.onScrubCancel(restorePositionMs)
             }
 
-            override fun onRequestZoomStrip(centerMs: Long, initialRawX: Float, fromActiveTouch: Boolean) {
-                openZoomPopup(centerMs = centerMs, initialRawX = initialRawX, fromActiveTouch = fromActiveTouch)
+            override fun onRequestZoomStrip(
+                centerMs: Long,
+                preScrubPositionMs: Long,
+                initialRawX: Float,
+                upwardDp: Float
+            ) {
+                openZoomPopup(
+                    centerMs = centerMs,
+                    preScrubPositionMs = preScrubPositionMs,
+                    initialRawX = initialRawX,
+                    upwardDp = upwardDp
+                )
             }
 
-            override fun onZoomDragMove(rawX: Float) {
-                zoomPopup?.updateExternalDrag(rawX)
+            override fun onZoomDragMove(rawX: Float, upwardDp: Float) {
+                zoomPopup?.updateGesture(rawX, upwardDp)
             }
 
             override fun onZoomDragEnd() {
-                zoomPopup?.endExternalDrag()
+                if (zoomPopup?.endGesture() != true) {
+                    listener?.onScrubEnd(effectivePositionMs())
+                }
             }
 
             override fun onZoomDragCancel() {
-                zoomPopup?.cancelExternalDrag()
+                if (zoomPopup?.cancelGesture() != true) {
+                    listener?.onScrubCancel(effectivePositionMs())
+                }
             }
         })
 
@@ -169,14 +183,15 @@ class WaveformSliderContainer @JvmOverloads constructor(
         waveformSeekBar.setColorPalette(palette)
     }
 
-    private fun openZoomPopup(centerMs: Long, initialRawX: Float, fromActiveTouch: Boolean) {
+    private fun openZoomPopup(
+        centerMs: Long,
+        preScrubPositionMs: Long,
+        initialRawX: Float,
+        upwardDp: Float
+    ) {
         if (!isAttachedToWindow || windowToken == null) return
         val anchor = zoomAnchorView ?: this
         val popup = zoomPopup ?: WaveformZoomPopup(context, object : WaveformZoomPopup.Listener {
-            override fun onZoomScrubStart(positionMs: Long) {
-                listener?.onScrubStart(positionMs)
-            }
-
             override fun onZoomScrubPreview(positionMs: Long, durationMs: Long) {
                 this@WaveformSliderContainer.positionMs = positionMs
                 waveformSeekBar.setProgressMillis(positionMs, effectiveDurationMs(), forceUpdateDuringScrub = true)
@@ -198,19 +213,17 @@ class WaveformSliderContainer @JvmOverloads constructor(
             override fun onZoomDismissed() {}
         }).also { zoomPopup = it }
 
-        popup.show(
+        popup.showAndBeginGesture(
             anchor = anchor,
             palette = palette,
             audioProfileState = audioProfileState,
-            positionMs = effectivePositionMs(),
             durationMs = effectiveDurationMs(),
             longAudioThresholdMs = longAudioThresholdMs,
             centerMs = centerMs,
-            fromActiveTouch = fromActiveTouch
+            preScrubPositionMs = preScrubPositionMs,
+            initialRawX = initialRawX,
+            upwardDp = upwardDp
         )
-        if (fromActiveTouch) {
-            popup.beginExternalDrag(initialRawX = initialRawX, centerMs = centerMs)
-        }
     }
 
     private fun syncZoomPopup() {
@@ -219,7 +232,6 @@ class WaveformSliderContainer @JvmOverloads constructor(
         popup.updateState(
             palette = palette,
             audioProfileState = audioProfileState,
-            positionMs = effectivePositionMs(),
             durationMs = effectiveDurationMs(),
             longAudioThresholdMs = longAudioThresholdMs
         )

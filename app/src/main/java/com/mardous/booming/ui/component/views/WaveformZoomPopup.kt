@@ -1,6 +1,5 @@
 package com.mardous.booming.ui.component.views
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,11 +9,8 @@ import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.Space
@@ -25,19 +21,17 @@ import com.mardous.booming.core.model.audioprofile.AudioProfileState
 import com.mardous.booming.core.model.audioprofile.HighlightSegment
 import com.mardous.booming.core.model.audioprofile.HighlightTimelineController
 import com.mardous.booming.extensions.dp
-import kotlin.math.abs
 
 /**
- * Full-width floating Zoom Strip overlay anchored directly above [MusicSlider] (ADR-0003).
- * Provides second-level scrubbing across `2m` / `10m` / `30m` windows without altering any of
- * the seven Now Playing XML layouts.
+ * Full-width floating Zoom Strip HUD anchored directly above [MusicSlider] (ADR-0003).
+ * Renders a non-focusable, non-touchable read-only overlay driven by upward-drag gestures
+ * through [HighlightTimelineController]'s two-tier (`10m` <-> `2m`) gesture session API.
  */
 class WaveformZoomPopup(
     private val context: Context,
     private val listener: Listener
 ) {
     interface Listener {
-        fun onZoomScrubStart(positionMs: Long)
         fun onZoomScrubPreview(positionMs: Long, durationMs: Long)
         fun onZoomScrubEnd(positionMs: Long)
         fun onZoomScrubCancel(restorePositionMs: Long)
@@ -48,26 +42,17 @@ class WaveformZoomPopup(
     private val anchorLocation = IntArray(2)
 
     private var popupWindow: PopupWindow? = null
-    private var selectedSpan: HighlightTimelineController.ZoomSpan = HighlightTimelineController.ZoomSpan.TenMinutes
     private var palette: WaveformColorPalette = WaveformColorResolver.resolve(
         scheme = com.mardous.booming.core.model.player.PlayerColorScheme.Unspecified
     )
     private var audioProfileState: AudioProfileState = AudioProfileState.Idle
     private var longAudioThresholdMs: Long = HighlightTimelineController.DEFAULT_LONG_AUDIO_THRESHOLD_MS
     private var durationMs: Long = 0L
-    private var positionMs: Long = 0L
-    private var windowCenterMs: Long = 0L
-
-    private var isExternalDragging = false
-    private var externalDragStartRawX = 0f
-    private var externalDragStartFraction = 0.5
-    private var externalDragPreScrubPositionMs = 0L
-    private var externalLastHighlight: HighlightSegment? = null
+    private var gestureSession: HighlightTimelineController.ZoomGestureSession? = null
 
     private lateinit var cardRoot: LinearLayout
     private lateinit var timestampView: TextView
     private lateinit var segmentDetailView: TextView
-    private lateinit var closeButton: ImageButton
     private lateinit var zoomWaveformView: ZoomWaveformView
     private lateinit var windowStartView: TextView
     private lateinit var windowEndView: TextView
@@ -76,26 +61,38 @@ class WaveformZoomPopup(
     val isShowing: Boolean
         get() = popupWindow?.isShowing == true
 
-    fun show(
+    fun showAndBeginGesture(
         anchor: View,
         palette: WaveformColorPalette,
         audioProfileState: AudioProfileState,
-        positionMs: Long,
         durationMs: Long,
         longAudioThresholdMs: Long,
-        centerMs: Long = positionMs,
-        fromActiveTouch: Boolean = false
-    ) {
+        centerMs: Long,
+        preScrubPositionMs: Long,
+        initialRawX: Float,
+        upwardDp: Float
+    ): Boolean {
         this.palette = palette
         this.audioProfileState = audioProfileState
         this.durationMs = durationMs.coerceAtLeast(0L)
-        this.positionMs = if (this.durationMs > 0L) positionMs.coerceIn(0L, this.durationMs) else 0L
-        this.windowCenterMs = if (this.durationMs > 0L) centerMs.coerceIn(0L, this.durationMs) else 0L
         this.longAudioThresholdMs = longAudioThresholdMs
 
+        val effectiveDuration = effectiveDurationMs()
+        val ready = audioProfileState as? AudioProfileState.Ready
+        val session = controller.tryEnterZoomSession(
+            upwardDp = upwardDp,
+            initialRawX = initialRawX,
+            currentPositionMs = centerMs,
+            preScrubPositionMs = preScrubPositionMs,
+            durationMs = effectiveDuration,
+            highlights = ready?.highlights.orEmpty(),
+            longAudioThresholdMs = longAudioThresholdMs
+        ) ?: return false
+
+        gestureSession = session
         ensureContentView()
         applyPalette()
-        refreshContent(recenterIfOutOfBounds = false)
+        refreshContent(session)
 
         val screenWidth = context.resources.displayMetrics.widthPixels
         val marginPx = POPUP_HORIZONTAL_MARGIN_DP.dp(context)
@@ -116,13 +113,15 @@ class WaveformZoomPopup(
             cardRoot,
             popupWidth,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            !fromActiveTouch
+            false
         ).apply {
             setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-            isOutsideTouchable = true
+            isFocusable = false
+            isTouchable = false
+            isOutsideTouchable = false
             elevation = 12.dp(context).toFloat()
             setOnDismissListener {
-                isExternalDragging = false
+                gestureSession = null
                 listener.onZoomDismissed()
             }
             popupWindow = this
@@ -130,19 +129,68 @@ class WaveformZoomPopup(
 
         window.width = popupWidth
         window.height = ViewGroup.LayoutParams.WRAP_CONTENT
-        window.isFocusable = !fromActiveTouch
+        window.isFocusable = false
+        window.isTouchable = false
 
         if (window.isShowing) {
             window.update(x, y, popupWidth, popupHeight)
         } else {
             window.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
         }
+
+        listener.onZoomScrubPreview(session.positionMs, effectiveDuration)
+        return true
+    }
+
+    fun updateGesture(rawX: Float, upwardDp: Float) {
+        val session = gestureSession ?: return
+        if (!isShowing) return
+        val effectiveDuration = effectiveDurationMs()
+        val ready = audioProfileState as? AudioProfileState.Ready
+        val stripWidth = zoomWaveformView.usableWidthPx().coerceAtLeast(
+            (context.resources.displayMetrics.widthPixels - 56.dp(context)).toFloat()
+        )
+        val update = controller.updateZoomSession(
+            session = session,
+            rawX = rawX,
+            upwardDp = upwardDp,
+            stripWidthPx = stripWidth,
+            durationMs = effectiveDuration,
+            highlights = ready?.highlights.orEmpty(),
+            longAudioThresholdMs = longAudioThresholdMs
+        )
+        gestureSession = update.session
+        if (update.shouldTriggerHaptic) {
+            zoomWaveformView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        if (update.tierChanged) {
+            applyPalette()
+        }
+        refreshContent(update.session)
+        listener.onZoomScrubPreview(update.session.positionMs, effectiveDuration)
+    }
+
+    fun endGesture(): Boolean {
+        val session = gestureSession ?: return false
+        val committedMs = controller.finishZoomSession(session)
+        gestureSession = null
+        dismiss()
+        listener.onZoomScrubEnd(committedMs)
+        return true
+    }
+
+    fun cancelGesture(): Boolean {
+        val session = gestureSession ?: return false
+        val restoredMs = controller.cancelZoomSession(session)
+        gestureSession = null
+        dismiss()
+        listener.onZoomScrubCancel(restoredMs)
+        return true
     }
 
     fun updateState(
         palette: WaveformColorPalette,
         audioProfileState: AudioProfileState,
-        positionMs: Long,
         durationMs: Long,
         longAudioThresholdMs: Long
     ) {
@@ -150,67 +198,15 @@ class WaveformZoomPopup(
         this.audioProfileState = audioProfileState
         this.durationMs = durationMs.coerceAtLeast(0L)
         this.longAudioThresholdMs = longAudioThresholdMs
-        if (!zoomWaveformView.isScrubbing && !isExternalDragging) {
-            this.positionMs = if (this.durationMs > 0L) positionMs.coerceIn(0L, this.durationMs) else 0L
-        }
-        if (isShowing) {
+        val session = gestureSession
+        if (isShowing && session != null) {
             applyPalette()
-            refreshContent(recenterIfOutOfBounds = !zoomWaveformView.isScrubbing && !isExternalDragging)
+            refreshContent(session)
         }
-    }
-
-    fun beginExternalDrag(initialRawX: Float, centerMs: Long) {
-        if (!isShowing) return
-        isExternalDragging = true
-        externalDragStartRawX = initialRawX
-        externalDragPreScrubPositionMs = positionMs
-        windowCenterMs = if (durationMs > 0L) centerMs.coerceIn(0L, durationMs) else 0L
-        positionMs = windowCenterMs
-        refreshContent(recenterIfOutOfBounds = false)
-        val model = zoomWaveformView.currentModel
-        externalDragStartFraction = model?.playheadFraction ?: 0.5
-        externalLastHighlight = currentHighlightAt(positionMs)
-        listener.onZoomScrubStart(externalDragPreScrubPositionMs)
-        listener.onZoomScrubPreview(positionMs, effectiveDurationMs())
-    }
-
-    fun updateExternalDrag(rawX: Float) {
-        if (!isExternalDragging || !isShowing) return
-        val model = zoomWaveformView.currentModel ?: return
-        val stripWidth = zoomWaveformView.usableWidthPx().coerceAtLeast(
-            (context.resources.displayMetrics.widthPixels - 56.dp(context)).toFloat()
-        )
-        val deltaFraction = ((rawX - externalDragStartRawX) / stripWidth).toDouble()
-        val targetFraction = (externalDragStartFraction + deltaFraction).coerceIn(0.0, 1.0)
-        val newPos = controller.zoomTouchToPositionMs(targetFraction, model.windowStartMs, model.windowEndMs)
-        handleScrubPositionChanged(newPos, isExternal = true)
-    }
-
-    fun endExternalDrag() {
-        if (!isExternalDragging) return
-        isExternalDragging = false
-        externalLastHighlight = null
-        val committed = positionMs
-        listener.onZoomScrubEnd(committed)
-        popupWindow?.let { window ->
-            if (window.isShowing && !window.isFocusable) {
-                window.isFocusable = true
-                window.update()
-            }
-        }
-    }
-
-    fun cancelExternalDrag() {
-        if (!isExternalDragging) return
-        isExternalDragging = false
-        externalLastHighlight = null
-        positionMs = externalDragPreScrubPositionMs
-        refreshContent(recenterIfOutOfBounds = true)
-        listener.onZoomScrubCancel(externalDragPreScrubPositionMs)
     }
 
     fun dismiss() {
-        isExternalDragging = false
+        gestureSession = null
         popupWindow?.let {
             if (it.isShowing) {
                 it.dismiss()
@@ -229,7 +225,7 @@ class WaveformZoomPopup(
             clipToPadding = false
         }
 
-        // Header row: timestamp + highlight badge on left, span chips + close button on right
+        // Header row: timestamp + highlight/window detail on left, read-only 10m / 2m pills on right
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -263,7 +259,11 @@ class WaveformZoomPopup(
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        for (span in HighlightTimelineController.ZoomSpan.entries) {
+        val displaySpans = listOf(
+            HighlightTimelineController.ZoomSpan.TenMinutes,
+            HighlightTimelineController.ZoomSpan.TwoMinutes
+        )
+        for ((index, span) in displaySpans.withIndex()) {
             val chip = TextView(context).apply {
                 text = span.label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -276,14 +276,8 @@ class WaveformZoomPopup(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    marginEnd = 4.dp(context)
-                }
-                setOnClickListener {
-                    if (selectedSpan != span) {
-                        selectedSpan = span
-                        windowCenterMs = positionMs
-                        applyPalette()
-                        refreshContent(recenterIfOutOfBounds = false)
+                    if (index < displaySpans.lastIndex) {
+                        marginEnd = 4.dp(context)
                     }
                 }
             }
@@ -291,21 +285,8 @@ class WaveformZoomPopup(
             chipGroup.addView(chip)
         }
 
-        closeButton = ImageButton(context).apply {
-            setImageResource(R.drawable.ic_close_24dp)
-            contentDescription = context.getString(R.string.close_zoom_strip)
-            background = createBorderlessRipple()
-            val size = 30.dp(context)
-            layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                marginStart = 2.dp(context)
-            }
-            setPadding(5.dp(context), 5.dp(context), 5.dp(context), 5.dp(context))
-            setOnClickListener { dismiss() }
-        }
-
         headerRow.addView(infoColumn)
         headerRow.addView(chipGroup)
-        headerRow.addView(closeButton)
         cardRoot.addView(headerRow)
 
         // High-resolution zoomed waveform body
@@ -350,14 +331,6 @@ class WaveformZoomPopup(
         cardRoot.addView(footerRow)
     }
 
-    private fun createBorderlessRipple() = context.obtainStyledAttributes(
-        intArrayOf(android.R.attr.selectableItemBackgroundBorderless)
-    ).let { typed ->
-        val drawable = typed.getDrawable(0)
-        typed.recycle()
-        drawable
-    }
-
     private fun applyPalette() {
         if (!::cardRoot.isInitialized) return
         cardRoot.background = GradientDrawable().apply {
@@ -370,7 +343,6 @@ class WaveformZoomPopup(
             )
         }
         timestampView.setTextColor(palette.onSurfaceColor)
-        closeButton.setColorFilter(palette.onSurfaceColor)
         windowStartView.setTextColor(palette.onSurfaceVariantColor)
         windowEndView.setTextColor(palette.onSurfaceVariantColor)
 
@@ -386,8 +358,9 @@ class WaveformZoomPopup(
             0xFFFFFFFF.toInt()
         }
 
+        val activeSpan = gestureSession?.span ?: HighlightTimelineController.ZoomSpan.TenMinutes
         for ((span, chip) in spanChips) {
-            val isSelected = span == selectedSpan
+            val isSelected = span == activeSpan
             chip.setTextColor(if (isSelected) chipSelectedText else palette.onSurfaceColor)
             chip.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -402,24 +375,18 @@ class WaveformZoomPopup(
         zoomWaveformView.invalidate()
     }
 
-    private fun refreshContent(recenterIfOutOfBounds: Boolean) {
+    private fun refreshContent(session: HighlightTimelineController.ZoomGestureSession) {
         if (!::cardRoot.isInitialized) return
         val effectiveDuration = effectiveDurationMs()
         val ready = audioProfileState as? AudioProfileState.Ready
         val barCount = zoomWaveformView.resolvedBarCount()
-
-        if (recenterIfOutOfBounds) {
-            val currentWindow = controller.computeZoomWindow(windowCenterMs, effectiveDuration, selectedSpan)
-            if (positionMs < currentWindow.startMs || positionMs > currentWindow.endMs) {
-                windowCenterMs = positionMs
-            }
-        }
+        val windowCenterMs = (session.windowStartMs + session.windowEndMs) / 2L
 
         val stripModel = controller.buildZoomStrip(
             centerMs = windowCenterMs,
-            positionMs = positionMs,
+            positionMs = session.positionMs,
             durationMs = effectiveDuration,
-            span = selectedSpan,
+            span = session.span,
             profile = ready?.profile,
             highlights = ready?.highlights.orEmpty(),
             barCount = barCount,
@@ -430,8 +397,8 @@ class WaveformZoomPopup(
             isPlaceholder = ready == null || ready.profile.rmsBuckets.isEmpty()
         )
 
-        timestampView.text = controller.formatDuration(positionMs)
-        val activeHighlight = currentHighlightAt(positionMs)
+        timestampView.text = controller.formatDuration(session.positionMs)
+        val activeHighlight = session.activeHighlight
         if (activeHighlight != null) {
             val label = context.getString(R.string.highlight_segment_label, activeHighlight.index)
             val range = "${controller.formatDuration(activeHighlight.startMs)}–${controller.formatDuration(activeHighlight.endMs)}"
@@ -447,22 +414,6 @@ class WaveformZoomPopup(
         windowEndView.text = controller.formatDuration(stripModel.windowEndMs)
     }
 
-    private fun handleScrubPositionChanged(newPosMs: Long, isExternal: Boolean) {
-        val previous = if (isExternal) externalLastHighlight else zoomWaveformView.lastScrubHighlight
-        val current = currentHighlightAt(newPosMs)
-        if (controller.shouldTriggerHighlightHaptic(previous, current)) {
-            zoomWaveformView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
-        if (isExternal) {
-            externalLastHighlight = current
-        } else {
-            zoomWaveformView.lastScrubHighlight = current
-        }
-        positionMs = newPosMs
-        refreshContent(recenterIfOutOfBounds = false)
-        listener.onZoomScrubPreview(newPosMs, effectiveDurationMs())
-    }
-
     private fun effectiveDurationMs(): Long {
         if (durationMs > 0L) return durationMs
         return (audioProfileState as? AudioProfileState.Ready)?.profile?.durationMs?.coerceAtLeast(0L) ?: 0L
@@ -473,14 +424,8 @@ class WaveformZoomPopup(
         return controller.filterVisibleHighlights(effectiveDurationMs(), highlights, longAudioThresholdMs)
     }
 
-    private fun currentHighlightAt(posMs: Long): HighlightSegment? {
-        val highlights = (audioProfileState as? AudioProfileState.Ready)?.highlights.orEmpty()
-        return controller.findHighlightAt(posMs, effectiveDurationMs(), highlights, longAudioThresholdMs)
-    }
-
     private inner class ZoomWaveformView(context: Context) : View(context) {
         private val barDrawer = WaveformBarDrawer()
-        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         private val barWidthPx = ZOOM_BAR_WIDTH_DP.dp(context).toFloat().coerceAtLeast(2f)
         private val minGapPx = ZOOM_MIN_GAP_DP.dp(context).toFloat().coerceAtLeast(1f)
         private val minDotHeightPx = ZOOM_MIN_DOT_HEIGHT_DP.dp(context).toFloat().coerceAtLeast(barWidthPx)
@@ -492,15 +437,8 @@ class WaveformZoomPopup(
             style = Paint.Style.FILL
         }
 
-        var currentModel: HighlightTimelineController.ZoomStripModel? = null
-            private set
+        private var currentModel: HighlightTimelineController.ZoomStripModel? = null
         private var isPlaceholder = true
-        var isScrubbing = false
-            private set
-        var lastScrubHighlight: HighlightSegment? = null
-        private var preScrubPositionMs = 0L
-        private var downX = 0f
-        private var moved = false
 
         fun usableWidthPx(): Float = (width - paddingStart - paddingEnd).coerceAtLeast(0).toFloat()
 
@@ -527,7 +465,12 @@ class WaveformZoomPopup(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            post { if (isShowing) refreshContent(recenterIfOutOfBounds = false) }
+            post {
+                val session = gestureSession
+                if (isShowing && session != null) {
+                    refreshContent(session)
+                }
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -570,67 +513,6 @@ class WaveformZoomPopup(
                 centerY + markerHalfHeight
             )
             canvas.drawRoundRect(playheadRect, playheadWidthPx * 0.5f, playheadWidthPx * 0.5f, playheadPaint)
-        }
-
-        @SuppressLint("ClickableViewAccessibility")
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val model = currentModel ?: return false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    isScrubbing = true
-                    moved = false
-                    downX = event.x
-                    preScrubPositionMs = positionMs
-                    lastScrubHighlight = currentHighlightAt(preScrubPositionMs)
-                    listener.onZoomScrubStart(preScrubPositionMs)
-
-                    val fraction = xToFraction(event.x)
-                    val newPos = controller.zoomTouchToPositionMs(fraction, model.windowStartMs, model.windowEndMs)
-                    handleScrubPositionChanged(newPos, isExternal = false)
-                    return true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    if (!isScrubbing) return false
-                    if (abs(event.x - downX) > touchSlop) {
-                        moved = true
-                    }
-                    val fraction = xToFraction(event.x)
-                    val newPos = controller.zoomTouchToPositionMs(fraction, model.windowStartMs, model.windowEndMs)
-                    handleScrubPositionChanged(newPos, isExternal = false)
-                    return true
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    if (!isScrubbing) return false
-                    isScrubbing = false
-                    lastScrubHighlight = null
-                    if (!moved) performClick()
-                    listener.onZoomScrubEnd(positionMs)
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-
-                MotionEvent.ACTION_CANCEL -> {
-                    if (!isScrubbing) return false
-                    isScrubbing = false
-                    lastScrubHighlight = null
-                    positionMs = preScrubPositionMs
-                    refreshContent(recenterIfOutOfBounds = false)
-                    listener.onZoomScrubCancel(preScrubPositionMs)
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-            }
-            return super.onTouchEvent(event)
-        }
-
-        override fun performClick(): Boolean = super.performClick()
-
-        private fun xToFraction(x: Float): Double {
-            val usable = usableWidthPx().coerceAtLeast(1f)
-            return ((x - paddingStart) / usable).toDouble().coerceIn(0.0, 1.0)
         }
     }
 

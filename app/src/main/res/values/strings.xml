@@ -822,7 +822,6 @@
     <string name="clear_audio_profile_cache_summary">Remove cached energy profiles and highlight segments.</string>
     <string name="audio_profile_cache_cleared">Energy profile cache cleared.</string>
     <string name="highlight_segment_label">Highlight #%d</string>
-    <string name="close_zoom_strip">Close zoom strip</string>
     <string name="scrolling_text_title">Enable scrolling text</string>
     <string name="scrolling_text_summary">Scrolls song titles when too long to fit. May use slightly more battery.</string>
     <string name="extra_controls_title">Extra controls</string>

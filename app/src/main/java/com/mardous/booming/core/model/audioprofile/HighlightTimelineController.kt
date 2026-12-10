@@ -25,9 +25,25 @@ class HighlightTimelineController {
 
     enum class ZoomSpan(val durationMs: Long, val label: String) {
         TwoMinutes(120_000L, "2m"),
-        TenMinutes(600_000L, "10m"),
-        ThirtyMinutes(1_800_000L, "30m")
+        TenMinutes(600_000L, "10m")
     }
+
+    data class ZoomGestureSession(
+        val span: ZoomSpan,
+        val windowStartMs: Long,
+        val windowEndMs: Long,
+        val positionMs: Long,
+        val preScrubPositionMs: Long,
+        val anchorRawX: Float,
+        val anchorFraction: Double,
+        val activeHighlight: HighlightSegment?
+    )
+
+    data class ZoomGestureUpdate(
+        val session: ZoomGestureSession,
+        val tierChanged: Boolean,
+        val shouldTriggerHaptic: Boolean
+    )
 
     data class ZoomWindow(
         val startMs: Long,
@@ -222,13 +238,7 @@ class HighlightTimelineController {
             barCount = safeBarCount,
             visibleHighlights = visibleHighlights
         )
-        val windowSpan = window.endMs - window.startMs
-        val playheadFraction = if (windowSpan > 0L) {
-            (positionMs.coerceIn(window.startMs, window.endMs) - window.startMs).toDouble() /
-                windowSpan.toDouble()
-        } else {
-            0.0
-        }
+        val playheadFraction = fractionInWindow(positionMs, window.startMs, window.endMs)
         return ZoomStripModel(
             windowStartMs = window.startMs,
             windowEndMs = window.endMs,
@@ -250,6 +260,111 @@ class HighlightTimelineController {
         val clamped = fraction.coerceIn(0.0, 1.0)
         val span = (windowEndMs - safeStart).toDouble()
         return (safeStart + (clamped * span).roundToLong()).coerceIn(safeStart, windowEndMs)
+    }
+
+    fun tryEnterZoomSession(
+        upwardDp: Float,
+        initialRawX: Float,
+        currentPositionMs: Long,
+        preScrubPositionMs: Long,
+        durationMs: Long,
+        highlights: List<HighlightSegment>,
+        longAudioThresholdMs: Long = DEFAULT_LONG_AUDIO_THRESHOLD_MS
+    ): ZoomGestureSession? {
+        if (!isLongFormAudio(durationMs, longAudioThresholdMs) ||
+            !upwardDp.isFinite() ||
+            upwardDp < ZOOM_ENTRY_UPWARD_DP
+        ) {
+            return null
+        }
+        val clampedPos = currentPositionMs.coerceIn(0L, durationMs)
+        val clampedPreScrub = preScrubPositionMs.coerceIn(0L, durationMs)
+        val initialSpan = ZoomSpan.TenMinutes
+        val window = computeZoomWindow(clampedPos, durationMs, initialSpan)
+        val anchorFraction = fractionInWindow(clampedPos, window.startMs, window.endMs)
+        val activeHighlight = findHighlightAt(clampedPos, durationMs, highlights, longAudioThresholdMs)
+        return ZoomGestureSession(
+            span = initialSpan,
+            windowStartMs = window.startMs,
+            windowEndMs = window.endMs,
+            positionMs = clampedPos,
+            preScrubPositionMs = clampedPreScrub,
+            anchorRawX = if (initialRawX.isFinite()) initialRawX else 0f,
+            anchorFraction = anchorFraction,
+            activeHighlight = activeHighlight
+        )
+    }
+
+    fun updateZoomSession(
+        session: ZoomGestureSession,
+        rawX: Float,
+        upwardDp: Float,
+        stripWidthPx: Float,
+        durationMs: Long,
+        highlights: List<HighlightSegment>,
+        longAudioThresholdMs: Long = DEFAULT_LONG_AUDIO_THRESHOLD_MS
+    ): ZoomGestureUpdate {
+        val safeWidth = if (stripWidthPx.isFinite()) stripWidthPx.coerceAtLeast(1f) else 1f
+        val safeRawX = if (rawX.isFinite()) rawX else session.anchorRawX
+        val unclampedFraction = session.anchorFraction + ((safeRawX - session.anchorRawX) / safeWidth).toDouble()
+        val clampedFraction = unclampedFraction.coerceIn(0.0, 1.0)
+        val newPositionMs = zoomTouchToPositionMs(clampedFraction, session.windowStartMs, session.windowEndMs)
+
+        var nextAnchorFraction = session.anchorFraction
+        var nextAnchorRawX = session.anchorRawX
+        if (unclampedFraction < 0.0 || unclampedFraction > 1.0) {
+            nextAnchorFraction = clampedFraction
+            nextAnchorRawX = safeRawX
+        }
+
+        val (nextSpan, tierChanged) = when {
+            session.span == ZoomSpan.TenMinutes && upwardDp.isFinite() && upwardDp >= ZOOM_FINE_UPWARD_DP ->
+                ZoomSpan.TwoMinutes to true
+            session.span == ZoomSpan.TwoMinutes && upwardDp.isFinite() && upwardDp < ZOOM_COARSE_RETURN_UPWARD_DP ->
+                ZoomSpan.TenMinutes to true
+            else -> session.span to false
+        }
+
+        val nextWindow = if (tierChanged) {
+            computeZoomWindow(newPositionMs, durationMs, nextSpan).also { window ->
+                nextAnchorRawX = safeRawX
+                nextAnchorFraction = fractionInWindow(newPositionMs, window.startMs, window.endMs)
+            }
+        } else {
+            ZoomWindow(session.windowStartMs, session.windowEndMs)
+        }
+
+        val nextHighlight = findHighlightAt(newPositionMs, durationMs, highlights, longAudioThresholdMs)
+        val highlightHaptic = shouldTriggerHighlightHaptic(session.activeHighlight, nextHighlight)
+        val updatedSession = ZoomGestureSession(
+            span = nextSpan,
+            windowStartMs = nextWindow.startMs,
+            windowEndMs = nextWindow.endMs,
+            positionMs = newPositionMs,
+            preScrubPositionMs = session.preScrubPositionMs,
+            anchorRawX = nextAnchorRawX,
+            anchorFraction = nextAnchorFraction,
+            activeHighlight = nextHighlight
+        )
+        return ZoomGestureUpdate(
+            session = updatedSession,
+            tierChanged = tierChanged,
+            shouldTriggerHaptic = tierChanged || highlightHaptic
+        )
+    }
+
+    fun finishZoomSession(session: ZoomGestureSession): Long = session.positionMs
+
+    fun cancelZoomSession(session: ZoomGestureSession): Long = session.preScrubPositionMs
+
+    private fun fractionInWindow(positionMs: Long, windowStartMs: Long, windowEndMs: Long): Double {
+        val windowSpan = windowEndMs - windowStartMs
+        return if (windowSpan > 0L) {
+            (positionMs.coerceIn(windowStartMs, windowEndMs) - windowStartMs).toDouble() /
+                windowSpan.toDouble()
+        } else {
+            0.0
+        }
     }
 
     private fun normalizeBars(rawBars: FloatArray): FloatArray {
@@ -295,5 +410,8 @@ class HighlightTimelineController {
     companion object {
         const val DEFAULT_LONG_AUDIO_THRESHOLD_MINUTES = 15
         const val DEFAULT_LONG_AUDIO_THRESHOLD_MS = DEFAULT_LONG_AUDIO_THRESHOLD_MINUTES * 60_000L
+        const val ZOOM_ENTRY_UPWARD_DP = 36f
+        const val ZOOM_FINE_UPWARD_DP = 96f
+        const val ZOOM_COARSE_RETURN_UPWARD_DP = 76f
     }
 }
