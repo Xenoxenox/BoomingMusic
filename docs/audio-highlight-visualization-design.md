@@ -9,14 +9,15 @@ Shared specification settled via design review for BoomingMusic's long-form audi
 
 ## 1. Scope & Applicability
 
-- **In Scope**: Symmetric vertical-bar waveform seekbar (inspired by reference UI), automatic acoustic Energy Profile extraction, Highlight Segment detection, prev/next highlight jump navigation, on-demand full-width Zoom Strip for second-level scrubbing, local persistent caching, and settings integration.
+- **In Scope**: Symmetric vertical-bar waveform seekbar (inspired by reference UI), automatic acoustic Energy Profile extraction, Highlight Segment visual/haptic cues, on-demand gesture-driven full-width Zoom Strip for second-level scrubbing, local persistent caching, and settings integration.
 - **Out of Scope (Phase 1)**:
   - Modifying Now Playing transport controls (skip ±N s, speed, like/bookmark buttons).
+  - Persistent highlight jump buttons (`◀ i/N ▶`) or standalone zoom icon (`🔍`) in the Now Playing UI.
   - Manual user bookmarks / highlight editing (cache and model schema leave extension points for future manual markers).
   - MiniPlayer waveform rendering (falls back to standard linear progress bar).
 - **Triggering Policy**:
   - **Seekbar Style**: Upgrade existing `squiggly_seek_bar` preference to a 3-way style selector (`Standard` / `Squiggly` / `Waveform`), with automatic migration for existing users. Applies across all 7 Now Playing styles via `MusicSlider`.
-  - **Long-Form Audio Enhancement**: All tracks render the Energy Profile waveform when `Waveform` style is active; Highlight Segment highlighting, jump navigation, and Zoom Strip activate automatically for **Long-Form Audio** (default duration threshold **≥ 15 minutes**, user-configurable e.g. 5 / 15 / 30 min).
+  - **Long-Form Audio Enhancement**: All tracks render the Energy Profile waveform when `Waveform` style is active; Highlight Segment highlighting, tooltip highlight labels, boundary haptics, and upward-drag Zoom Strip fine scrubbing activate automatically for **Long-Form Audio** (default duration threshold **≥ 15 minutes**, user-configurable e.g. 5 / 15 / 30 min).
 
 ---
 
@@ -45,21 +46,22 @@ Shared specification settled via design review for BoomingMusic's long-form audi
 ## 3. UI & Interaction Design
 
 ### 3.1 Main Waveform Seekbar (`MusicSlider`, ADR-0003)
-- **Visual Style**: Symmetric rounded vertical bars (~56–68 bars across width), matching the clean aesthetic of the reference screenshot.
+- **Visual Style**: Pure single-row symmetric rounded vertical bars (~56–68 bars across width), matching the clean aesthetic of the reference screenshot with no secondary button/navigation row underneath.
 - **Two-Layer Color Semantics** (auto-adapts to all 7 skin dynamic color schemes with contrast safeguards):
   - **Normal Regions**: Played foreground at high opacity; unplayed foreground at low semi-transparent opacity.
   - **Highlight Segments**: High-contrast theme accent color (prominent while unplayed; distinct and readable once played).
-- **Scrubbing Feedback**: Dragging displays an anchored tooltip above the thumb showing exact timestamp (`H:MM:SS`) and current Highlight Segment label when inside one (e.g., `2:14:35 · 高能 #3`). Light haptic tick on crossing a highlight boundary; no forced magnetic snapping.
+- **Scrubbing Feedback**: Dragging displays a minimal anchored tooltip above the thumb showing exact timestamp (`H:MM:SS`) and current Highlight Segment label when inside one (e.g., `2:14:35 · 高能 #3`, with no instructional hint text). Light haptic tick on crossing a highlight boundary; no forced magnetic snapping.
 
-### 3.2 Compact Highlight Navigation Row
-- Hosted inside `MusicSlider` directly beneath the waveform bars (`~24 dp` height); `GONE` when the track is not Long-Form Audio or has no Highlight Segments.
-- Contains lightweight prev/next highlight jump capsule (`◀ 3/8 ▶`) and a Zoom Strip trigger icon.
-- **Jump Lead-in**: Jumping to a Highlight Segment seeks to `max(0, startMs - 3_000)` (3-second lead-in).
-
-### 3.3 Floating Zoom Strip Overlay
+### 3.2 Gesture-Driven Floating Zoom Strip Overlay
 - Anchored directly above `MusicSlider` as a **full-screen-width floating overlay** (avoids layout reflow and bypasses 56 dp side guidelines in inline-timestamp themes).
-- Triggered on demand (long-press / upward drag while scrubbing, tapping the Zoom icon, or tapping the `3/8` capsule).
-- Displays a high-resolution waveform window centered on the active position (default ±5 min, switchable spans e.g. `2m` / `10m` / `30m`) with smooth second-level scrubbing; dismisses on release or outside tap.
+- **Trigger & Scope**: Strictly gated to **Long-Form Audio**, triggered **only** by dragging upward (`≥ 36 dp`) while scrubbing the main waveform (no standalone `🔍` button, no stationary long-press trigger).
+- **Two-Tier Vertical Precision**:
+  - Entering Zoom Strip (`≥ 36 dp` upward) opens a **`10m`** high-resolution window centered on the active scrub position.
+  - Continuing to drag higher (`≥ 96 dp` upward) smoothly transitions to a finer **`2m`** window (re-anchored at the current scrub position without jump, with a light haptic tick and read-only `10m` / `2m` tier indicator in the header). Dragging lower (with hysteresis, e.g. `< 76 dp`) returns to `10m`.
+- **Transient Lifecycle & Stability**:
+  - Pure read-only chrome (timestamp, active Highlight Segment range if inside one, `10m`/`2m` tier indicator, and window start/end timestamps) — no `×` close button, clickable chips, or `◀ ▶` hop buttons.
+  - Once entered, stays locked in Zoom Strip mode until finger release (vertical motion only switches `10m ↔ 2m`, never bouncing back to coarse scrub); horizontal scrub clamps cleanly to the current window bounds with no edge auto-pan.
+  - Releasing the finger (`ACTION_UP`) immediately commits the seek and auto-dismisses the Zoom Strip; `ACTION_CANCEL` restores the pre-scrub position and dismisses it.
 
 ---
 
@@ -77,4 +79,4 @@ Shared specification settled via design review for BoomingMusic's long-form audi
 2. **Pixel 7a End-to-End Verification (`3A261JEHN04724`)**:
    - Push 1 real 4–5 hour FLAC + 1 standard short track to `/sdcard/Music/` via `adb`.
    - Build and install `./gradlew :app:assembleGithubDebug`.
-   - Verify: instant playback without stutter, Stage 1 latency, Stage 2 refinement & memory stability, instant cache hit on reopen, light/dark themes across Now Playing skins, highlight jump with 3 s lead-in, and Zoom Strip fine scrubbing.
+   - Verify: instant playback without stutter, Stage 1 latency, Stage 2 refinement & memory stability, instant cache hit on reopen, light/dark themes across Now Playing skins, single-row waveform height without navigation chrome, and upward-drag Zoom Strip (`10m ↔ 2m`) with auto-dismiss on release.

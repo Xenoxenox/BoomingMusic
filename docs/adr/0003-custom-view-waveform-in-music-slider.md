@@ -4,7 +4,7 @@ status: accepted
 
 # Custom Android View Inside `MusicSlider` and Floating Zoom Strip
 
-We implement the Energy Profile waveform seekbar and compact highlight navigation row as Android Custom `View` components hosted inside `MusicSlider`, paired with a full-width floating overlay (`PopupWindow`) for the Zoom Strip, rather than embedding Jetpack Compose or rewriting all 7 Now Playing XML layouts.
+We implement the single-row Energy Profile waveform seekbar as an Android Custom `View` hosted inside `MusicSlider`, paired with a gesture-driven full-width floating overlay (`PopupWindow`) for the Zoom Strip, rather than embedding Jetpack Compose or rewriting all 7 Now Playing XML layouts.
 
 ## Considered Options
 
